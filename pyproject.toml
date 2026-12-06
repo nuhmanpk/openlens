@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openlens"
+version = "0.1.0"
+description = "Catch what vision models make up when they read documents. Fast, lightweight OCR hallucination detection."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Nuhman Pk", email = "nuhmanpk7@gmail.com" }]
+requires-python = ">=3.9"
+keywords = ["ocr", "vlm", "hallucination", "document-ai", "verification", "llm", "vision-language-model", "evaluation"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+  "Topic :: Text Processing",
+  "Operating System :: OS Independent",
+  "Typing :: Typed",
+]
+dependencies = [
+  "pillow>=9",
+  "rapidfuzz>=3",
+]
+
+[project.optional-dependencies]
+pdf = ["pymupdf>=1.23"]
+tesseract = ["pytesseract>=0.3.10"]
+doctr = ["python-doctr[torch]>=0.9"]
+hf = ["transformers>=4.49", "torch>=2.1", "torchvision>=0.16", "accelerate>=0.30"]
+all = ["openlens[pdf,tesseract,hf,doctr]"]
+dev = ["pytest>=7", "pymupdf>=1.23", "pytesseract>=0.3.10"]
+
+[project.scripts]
+openlens = "openlens.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/nuhmanpk/openlens"
+Issues = "https://github.com/nuhmanpk/openlens/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openlens"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/openlens", "README.md", "LICENSE", "assets/logo.svg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

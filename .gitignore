@@ -1,19 +1,29 @@
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
-
-dist/
-build/
 *.egg-info/
 *.egg
+build/
+dist/
 
+# Environments
+.venv/
+venv/
 .env
-venv
 
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
 .idea/
 .vscode/
-
-*.pyc
-
 .DS_Store
 Thumbs.db
+
+# Local Claude Code settings
+.claude/settings.local.json

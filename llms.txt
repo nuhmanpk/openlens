@@ -1,0 +1,69 @@
+# openlens
+
+> openlens checks a vision-language model's (VLM) transcription of a PDF or image against the page itself. Its evidence comes from the PDF text layer, OCR, or a trusted reference text. It labels every word of the model output and reports a faithfulness score. Python >= 3.9. Core dependencies are only pillow and rapidfuzz. MIT license.
+
+Use it to catch what a VLM changed or made up when it read a document: autocorrected typos, changed numbers, invented sentences and dropped lines. Markdown and HTML in the model output are ignored. Matching is layout-aware, so tables and columns can be read in any order. Numbers, dates, money, IDs, emails and URLs are "critical" and must match the page exactly.
+
+## Install
+
+```bash
+pip install openlens                 # core: verify_text, reference text, custom readers
+pip install "openlens[pdf]"          # + PyMuPDF: PDF input and the PDF text layer
+pip install "openlens[tesseract]"    # + pytesseract: OCR (also needs the tesseract binary, e.g. brew/apt install tesseract)
+pip install "openlens[doctr]"        # + python-doctr[torch]: docTR OCR
+pip install "openlens[hf]"           # + transformers, torch, accelerate: Hugging Face OCR/VLM readers and witnesses
+pip install "openlens[all]"          # pdf + tesseract + hf (not doctr)
+```
+
+The default reader is `"auto"`, which needs `pytesseract` installed even for PDFs that have a text layer. If you installed only `[pdf]`, pass `reader="pdf"`.
+
+## Labels
+
+Each word of the model output gets one label. Each run of dropped page words gets `omitted`.
+
+- `confirmed`: matches the page exactly.
+- `normalized`: same word, with only case, punctuation, spacing, unicode form or OCR look-alike differences (0/O, 1/l, rn/m). Counted as faithful.
+- `rewritten`: the page has something at that spot, but the model wrote different text (for example it autocorrected a typo or changed a number).
+- `unsupported`: there is no evidence on the page for the word. It is likely invented.
+- `omitted`: on the page but missing from the model output.
+
+`score` is the share of output words the page supports (0 to 1). `coverage` is the share of page words that reached the output.
+
+## Python
+
+```python
+import openlens
+
+vlm_text = open("vlm_output.md", encoding="utf-8").read()   # what the VLM wrote for invoice.pdf
+report = openlens.verify("invoice.pdf", vlm_text)
+
+print(report.summary())
+print(report.score, report.coverage, report.counts)
+for s in report.issues:   # critical first, then unsupported > rewritten > omitted
+    print(s.label.value, repr(s.text), "page says:", repr(s.evidence), "critical" if s.critical else "")
+
+if not report.passed(min_score=0.95):   # also fails on any critical rewritten/unsupported token
+    raise SystemExit("transcription not faithful")
+```
+
+Without a document, you can compare against a trusted text: `openlens.verify_text(model_text, reference_text)`.
+
+## CLI
+
+```bash
+openlens verify invoice.pdf --text vlm_output.md --min-score 0.95 --json report.json --report report.html
+echo $?    # 0 = passed (or no --min-score), 1 = gate failed
+```
+
+`--text` takes a file path, `-` for stdin, or the literal text.
+
+## Docs
+
+- [llms-full.txt](llms-full.txt): full reference covering every parameter, the Report API, the JSON schema, CLI flags, readers, HF presets, witnesses, recipes and limitations ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/llms-full.txt))
+- [AGENTS.md](AGENTS.md): for agents developing this repository (layout, tests, invariants, releases) ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/AGENTS.md))
+- [README.md](README.md): project readme ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/README.md))
+
+## Optional
+
+- [Source code](https://github.com/nuhmanpk/openlens): `src/openlens/`
+- [Issues](https://github.com/nuhmanpk/openlens/issues)
