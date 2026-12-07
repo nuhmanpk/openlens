@@ -84,10 +84,16 @@ def test_cli_verify(tmp_path, capsys):
     out = tmp_path / "out.md"
     out.write_text("\n".join(PAGE).replace("$3,750.00", "$3,705.00"))
     code = main(["verify", str(pdf), "--text", str(out), "--reader", "pdf", "--min-score", "0.5",
-                 "--json", str(tmp_path / "r.json"), "--report", str(tmp_path / "r.html")])
+                 "--plain", "--report", str(tmp_path / "r.html")])
     assert code == 1  # critical number change fails the gate
     printed = capsys.readouterr().out
     assert "$3,705.00" in printed and "faithfulness" in printed
     assert (tmp_path / "r.html").exists()
+    code = main(["check", str(pdf), "-t", str(out), "--reader", "pdf", "--gate", "--json",
+                 "--corrected", str(tmp_path / "fixed.md")])
+    assert code == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["verdict"] == "fix" and data["issues"][0]["fix"]["text"] == "$3,750.00"
+    assert "$3,750.00" in (tmp_path / "fixed.md").read_text()
     code = main(["verify", str(pdf), "--text", "\n".join(PAGE), "--reader", "pdf", "--min-score", "0.9", "-q"])
     assert code == 0

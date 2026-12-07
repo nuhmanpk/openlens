@@ -4,18 +4,19 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openlens"
-version = "0.1.0"
-description = "Catch what vision models make up when they read documents. Fast, lightweight OCR hallucination detection."
+version = "0.2.0"
+description = "Grounded document vision for AI agents: read PDFs and images, find text, and check extracted fields, quotes and answers against the page. MCP server included."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Nuhman Pk", email = "nuhmanpk7@gmail.com" }]
 requires-python = ">=3.9"
-keywords = ["ocr", "vlm", "hallucination", "document-ai", "verification", "llm", "vision-language-model", "evaluation"]
+keywords = ["ai-agents", "mcp", "mcp-server", "grounding", "citations", "ocr", "pdf", "document-ai", "hallucination", "verification", "vlm", "google-lens", "llm-tools"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
+  "Topic :: Software Development :: Libraries",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
@@ -31,10 +32,14 @@ dependencies = [
 
 [project.optional-dependencies]
 pdf = ["pymupdf>=1.23"]
+ocr = ["rapidocr>=3.0", "onnxruntime>=1.16"]
+mcp = ["mcp>=1.10; python_version >= '3.10'"]
+agent = ["openlens[pdf,ocr,mcp]"]
 tesseract = ["pytesseract>=0.3.10"]
 doctr = ["python-doctr[torch]>=0.9"]
 hf = ["transformers>=4.49", "torch>=2.1", "torchvision>=0.16", "accelerate>=0.30"]
-all = ["openlens[pdf,tesseract,hf,doctr]"]
+detect = ["transformers>=4.49", "torch>=2.1", "torchvision>=0.16"]
+all = ["openlens[pdf,ocr,mcp,tesseract,hf,detect]"]
 dev = ["pytest>=7", "pymupdf>=1.23", "pytesseract>=0.3.10"]
 
 [project.scripts]
@@ -48,7 +53,7 @@ Issues = "https://github.com/nuhmanpk/openlens/issues"
 packages = ["src/openlens"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/openlens", "README.md", "LICENSE", "assets/logo.svg"]
+include = ["src/openlens", "README.md", "LICENSE", "llms.txt", "llms-full.txt", "assets/logo.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

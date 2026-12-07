@@ -91,8 +91,8 @@ class Span:
             "start": self.start,
             "end": self.end,
             "evidence": self.evidence,
-            "page": self.page,
-            "bbox": list(self.bbox) if self.bbox else None,
+            "page": None if self.page is None else self.page + 1,
+            "bbox": [int(round(v)) for v in self.bbox] if self.bbox else None,
             "similarity": round(self.similarity, 4),
             "critical": self.critical,
             "reader_conf": round(self.reader_conf, 4),
@@ -101,13 +101,51 @@ class Span:
         }
 
 
-@dataclass
 class Page:
-    """A page of the source document."""
+    """A page of the source document.
 
-    index: int
-    words: list = field(default_factory=list)
-    image: object = None  # PIL.Image.Image, optional
-    width: float = 0.0
-    height: float = 0.0
-    source: str = ""
+    PDF pages render their image lazily, on first access to :attr:`image`, so
+    text-layer work (read, find, check) never rasterizes a page.
+    """
+
+    __slots__ = ("index", "words", "width", "height", "source", "text_words", "_image", "_render")
+
+    def __init__(
+        self,
+        index: int,
+        words: Optional[list] = None,
+        image: object = None,
+        width: float = 0.0,
+        height: float = 0.0,
+        source: str = "",
+        text_words: Optional[list] = None,
+        render=None,
+    ):
+        self.index = index
+        self.words = words if words is not None else []
+        self._image = image
+        self._render = render
+        self.width = width or (getattr(image, "width", 0.0) if image is not None else 0.0)
+        self.height = height or (getattr(image, "height", 0.0) if image is not None else 0.0)
+        self.source = source
+        self.text_words = text_words
+        """Words from the PDF text layer, or ``None`` if this page has none."""
+
+    @property
+    def image(self):
+        """The page as a PIL image (``None`` for reference-only pages)."""
+        if self._image is None and self._render is not None:
+            self._image = self._render()
+            self._render = None
+        return self._image
+
+    @image.setter
+    def image(self, value) -> None:
+        self._image = value
+
+    @property
+    def has_image(self) -> bool:
+        return self._image is not None or self._render is not None
+
+    def __repr__(self) -> str:
+        return f"<Page {self.index} {self.width:.0f}x{self.height:.0f} words={len(self.words)}>"

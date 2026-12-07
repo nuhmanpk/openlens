@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="616" viewBox="0 0 1000 616" role="img" aria-labelledby="t">
+<title id="t">openlens tools: read_document, find_text, check_fields, check_quotes, check_answer, check_transcription, zoom, detect_objects</title>
+<rect width="1000" height="616" rx="18" fill="#0E1116"/>
+<text x="30" y="46" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="22" fill="#F0F3F6" font-weight="700" text-anchor="start">Eight tools</text>
+<text x="162" y="46" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">same names in MCP, CLI and Python · verdicts: pass / fix / reject</text>
+<rect x="30" y="72" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="48" y="100" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">read_document</text>
+<text x="178.3" y="100" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">page text with citable line ids</text>
+<rect x="42" y="114" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="52" y="132" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">read_document(&quot;invoice.pdf&quot;)</text>
+<text x="52" y="166" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<text x="74" y="166" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">[p1:l18] Total due:  [p1:l19] $3,750.00</text>
+<rect x="511" y="72" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="529" y="100" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">find_text</text>
+<text x="622.9" y="100" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">locate a phrase on the page</text>
+<rect x="523" y="114" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="533" y="132" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">find_text(&quot;Total due&quot;)</text>
+<text x="533" y="166" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<text x="555" y="166" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">page 1 · p1:l18 · bbox · score 1.0</text>
+<rect x="30" y="206" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="48" y="234" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">check_fields</text>
+<text x="169.2" y="234" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">verify extracted key/values</text>
+<rect x="42" y="248" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="52" y="266" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">check_fields({&quot;total&quot;: &quot;$3,570.00&quot;})</text>
+<text x="52" y="300" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<rect x="74" y="285" width="34.8" height="21" rx="5" fill="#F59E0B" fill-opacity=".16" stroke="#F59E0B"/>
+<text x="80" y="300" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F59E0B" font-weight="700" text-anchor="start">fix</text>
+<text x="118.8" y="300" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">page says $3,750.00 [p1:l19]</text>
+<rect x="511" y="206" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="529" y="234" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">check_quotes</text>
+<text x="650.2" y="234" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">are these quotes really there?</text>
+<rect x="523" y="248" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="533" y="266" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">check_quotes([&quot;...within 60 days&quot;])</text>
+<text x="533" y="300" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<rect x="555" y="285" width="50.0" height="21" rx="5" fill="#84CC16" fill-opacity=".16" stroke="#84CC16"/>
+<text x="561" y="300" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#84CC16" font-weight="700" text-anchor="start">close</text>
+<text x="615.0" y="300" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">quote &quot;60&quot; / page &quot;30&quot;</text>
+<rect x="30" y="340" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="48" y="368" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">check_answer</text>
+<text x="169.2" y="368" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">ground every claim in an answer</text>
+<rect x="42" y="382" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="52" y="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">check_answer(&quot;The total is $3,570.00...&quot;)</text>
+<text x="52" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<rect x="74" y="419" width="95.6" height="21" rx="5" fill="#F43F5E" fill-opacity=".16" stroke="#F43F5E"/>
+<text x="80" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F43F5E" font-weight="700" text-anchor="start">unsupported</text>
+<text x="179.6" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">closest $3,750.00 [p1:l19]</text>
+<rect x="511" y="340" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="529" y="368" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">check_transcription</text>
+<text x="713.9" y="368" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">audit a VLM&#x27;s markdown word by word</text>
+<rect x="523" y="382" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="533" y="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">check_transcription(vlm_markdown)</text>
+<text x="533" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<rect x="555" y="419" width="156.4" height="21" rx="5" fill="#C8F560" fill-opacity=".16" stroke="#C8F560"/>
+<text x="561" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#C8F560" font-weight="700" text-anchor="start">pass | fix | reject</text>
+<text x="721.4" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">+ corrected_text</text>
+<rect x="30" y="474" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="48" y="502" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">zoom</text>
+<text x="96.4" y="502" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">upscaled crop, re-read</text>
+<rect x="42" y="516" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="52" y="534" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">zoom(line=&quot;p1:l19&quot;)</text>
+<text x="52" y="568" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<text x="74" y="568" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">crop.png + re-read text</text>
+<rect x="511" y="474" width="459" height="112" rx="12" fill="#161B22" stroke="#2A313C"/>
+<text x="529" y="502" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#C8F560" font-weight="700" text-anchor="start">detect_objects</text>
+<text x="668.4" y="502" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8B949E" font-weight="400" text-anchor="start">find marks (optional extra)</text>
+<rect x="523" y="516" width="435" height="26" rx="6" fill="#1C222B"/>
+<text x="533" y="534" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">detect_objects([&quot;signature&quot;, &quot;stamp&quot;])</text>
+<text x="533" y="568" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start">→</text>
+<text x="555" y="568" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#F0F3F6" font-weight="400" text-anchor="start">boxes: signature p1 [..], stamp p1 [..]</text>
+</svg>

@@ -8,7 +8,7 @@ from typing import List, Optional, Sequence, Union
 from . import consensus
 from .align import REWRITE_THRESHOLD, align
 from .document import Source, load
-from .readers import Reader, get_reader
+from .readers import Reader
 from .readers.hf import text_to_words
 from .report import Report
 from .text import join_hyphenated_words, split_ocr_merges, tokenize_output
@@ -38,7 +38,7 @@ def verify(
         text: The model output to check. One string for the whole document, or one
             string per page (aligned page by page, which is faster and more exact).
         reader: Where page evidence comes from: ``"auto"`` (PDF text layer, else
-            Tesseract), ``"pdf"``, ``"tesseract"``, ``"doctr"``, ``"hf:<model>"``
+            RapidOCR, else Tesseract), ``"pdf"``, ``"tesseract"``, ``"doctr"``, ``"hf:<model>"``
             or a :class:`~openlens.readers.Reader`.
         witnesses: Other readings for cross-model checking. Each item is a
             transcript string, a list of per-page strings, a callable
@@ -52,32 +52,53 @@ def verify(
         recheck: Re-read the page region of each token the reader could not
             find, more closely (upscaled crop). Fixes OCR misses on small print.
     """
-    t0 = time.perf_counter()
-    timings = {}
-
     if source is None and reference is None:
         raise ValueError("give a source document or reference text")
-
-    doc_pages: List[Page] = load(source, pages=pages, dpi=dpi) if source is not None else []
-    timings["load"] = time.perf_counter() - t0
-
-    # --- evidence ---------------------------------------------------------
-    t = time.perf_counter()
-    rd = None
+    t0 = time.perf_counter()
     if reference is not None:
         refs = [reference] if isinstance(reference, str) else list(reference)
-        page_words = [text_to_words(r, i, 1.0, "reference") for i, r in enumerate(refs)]
-        reader_name = "reference"
+        doc_pages: List[Page] = load(source, pages=pages, dpi=dpi) if source is not None else []
         if not doc_pages:
             doc_pages = [Page(index=i) for i in range(len(refs))]
-    else:
-        rd = get_reader(reader, lang=lang)
-        reader_name = getattr(rd, "name", type(rd).__name__)
-        page_words = [rd.read(p) for p in doc_pages]
-    page_words = [split_ocr_merges(ws) for ws in page_words]
-    for p, ws in zip(doc_pages, page_words):
-        p.words = ws
+        for i, (p, r) in enumerate(zip(doc_pages, refs)):
+            p.words = split_ocr_merges(text_to_words(r, p.index, 1.0, "reference"))
+        load_s = time.perf_counter() - t0
+        return verify_pages(
+            doc_pages[: len(refs)], text, reader=None, reader_name="reference", witnesses=witnesses,
+            strict=strict, markup=markup, rewrite_threshold=rewrite_threshold, recheck=False,
+            timings={"load": load_s},
+        )
+    from .doc import Doc
+
+    doc = Doc(source, reader=reader, lang=lang, dpi=dpi, pages=pages)
+    timings = {"load": time.perf_counter() - t0}
+    t = time.perf_counter()
+    for p in doc.pages:
+        doc.index(p)
     timings["read"] = time.perf_counter() - t
+    return verify_pages(
+        doc.pages, text, reader=doc.reader, reader_name=doc._reader_name(doc.pages), witnesses=witnesses,
+        strict=strict, markup=markup, rewrite_threshold=rewrite_threshold, recheck=recheck, timings=timings,
+    )
+
+
+def verify_pages(
+    doc_pages: List[Page],
+    text: Union[str, Sequence[str]],
+    *,
+    reader: Optional[Reader],
+    reader_name: str,
+    witnesses: Optional[Sequence[consensus.WitnessLike]] = None,
+    strict: bool = False,
+    markup: bool = True,
+    rewrite_threshold: float = REWRITE_THRESHOLD,
+    recheck: bool = True,
+    timings: Optional[dict] = None,
+) -> Report:
+    """Check ``text`` against pages whose ``words`` are already read."""
+    t0 = time.perf_counter()
+    timings = dict(timings or {})
+    page_words = [p.words for p in doc_pages]
 
     # --- align ------------------------------------------------------------
     t = time.perf_counter()
@@ -101,11 +122,11 @@ def verify(
         spans = align(toks, join_hyphenated_words(words), strict=strict, rewrite_threshold=rewrite_threshold)
     timings["align"] = time.perf_counter() - t
 
-    if recheck and rd is not None:
+    if recheck and reader is not None:
         from .recheck import recheck as _recheck
 
         t = time.perf_counter()
-        _recheck(spans, doc_pages, rd)
+        _recheck(spans, doc_pages, reader)
         timings["recheck"] = time.perf_counter() - t
 
     # --- witnesses --------------------------------------------------------
@@ -127,7 +148,7 @@ def verify(
         consensus.apply(spans, votes)
         timings["witnesses"] = time.perf_counter() - t
 
-    timings["total"] = time.perf_counter() - t0
+    timings["total"] = sum(v for k, v in timings.items() if k != "total")
     return Report(
         text=full_text,
         spans=spans,

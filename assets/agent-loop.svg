@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" role="img" aria-labelledby="t d">
+<title id="t">openlens: grounded document vision for AI agents</title>
+<desc id="d">An agent extracts a total of $3,570.00 and calls openlens check_fields. openlens reads the invoice page, finds $3,750.00 at line p1:l19 next to the Total due label, and returns verdict fix. The agent corrects the value and the re-check passes.</desc>
+<defs>
+<marker id="ah-8B949E" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8B949E"/></marker>
+<marker id="ah-F59E0B" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#F59E0B"/></marker>
+<marker id="ah-22C55E" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22C55E"/></marker>
+<marker id="ah-C8F560" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#C8F560"/></marker>
+<style>.flow{stroke-dasharray:6 5;animation:dash 1.2s linear infinite}@keyframes dash{to{stroke-dashoffset:-22}}.pulse{animation:pulse 2.4s ease-in-out infinite;transform-origin:center;transform-box:fill-box}@keyframes pulse{0%,100%{stroke-opacity:1;stroke-width:2.5}50%{stroke-opacity:.45;stroke-width:4}}.glow{animation:glow 2.4s ease-in-out infinite}@keyframes glow{0%,100%{opacity:.22}50%{opacity:.10}}@media (prefers-reduced-motion:reduce){.flow,.pulse,.glow{animation:none}}</style>
+</defs>
+<rect width="1000" height="500" rx="18" fill="#0E1116"/>
+<g transform="translate(30 20) scale(0.36)"><g fill="none" stroke="#F0F3F6" stroke-width="8"><circle cx="45" cy="40" r="30"/><circle cx="75" cy="40" r="30"/></g><path d="M60 14.02A30 30 0 0 1 60 65.98A30 30 0 0 1 60 14.02Z" fill="#C8F560"/></g>
+<text x="78" y="41" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="20" fill="#F0F3F6" font-weight="700" text-anchor="start" >openlens</text>
+<text x="184" y="41" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="14" fill="#8B949E" font-weight="400" text-anchor="start" >every answer points back to the page</text>
+<rect x="30" y="70" width="290" height="400" rx="14" fill="#161B22" stroke="#2A313C" />
+<text x="50" y="102" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="17" fill="#F0F3F6" font-weight="700" text-anchor="start" >Agent</text>
+<text x="108" y="102" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >(any LLM / VLM)</text>
+<circle cx="60" cy="140" r="11" fill="#C8F560"/>
+<text x="60" y="144.5" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#0E1116" font-weight="700" text-anchor="middle" >1</text>
+<text x="80" y="145" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >extracts from invoice.pdf</text>
+<rect x="50" y="158" width="250" height="34" rx="8" fill="#1C222B" stroke="#2A313C" />
+<text x="62" y="180" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#F43F5E" font-weight="600" text-anchor="start" >total: &quot;$3,570.00&quot;</text>
+<circle cx="60" cy="220" r="11" fill="#C8F560"/>
+<text x="60" y="224.5" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#0E1116" font-weight="700" text-anchor="middle" >2</text>
+<text x="80" y="225" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >asks openlens to check it</text>
+<rect x="50" y="238" width="250" height="34" rx="8" fill="#1C222B" stroke="#2A313C" />
+<text x="62" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#C8F560" font-weight="500" text-anchor="start" >check_fields({total})</text>
+<circle cx="60" cy="306" r="11" fill="#F59E0B"/>
+<text x="60" y="310.5" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#0E1116" font-weight="700" text-anchor="middle" >4</text>
+<text x="80" y="311" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >corrects, cites the line</text>
+<rect x="50" y="324" width="250" height="34" rx="8" fill="#1C222B" stroke="#2A313C" />
+<text x="62" y="346" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#F0F3F6" font-weight="500" text-anchor="start" >total: &quot;$3,750.00&quot; [p1:l19]</text>
+<circle cx="60" cy="392" r="11" fill="#22C55E"/>
+<text x="60" y="396.5" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#0E1116" font-weight="700" text-anchor="middle" >5</text>
+<text x="80" y="397" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >re-checks against the page</text>
+<rect x="50" y="410" width="250" height="38" rx="8" fill="#12261A" stroke="#22C55E" />
+<text x="64" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#22C55E" font-weight="700" text-anchor="start" >pass</text>
+<text x="110" y="434" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#F0F3F6" font-weight="400" text-anchor="start" >grounded at p1:l19</text>
+<rect x="360" y="70" width="260" height="400" rx="14" fill="#161B22" stroke="#C8F56055" />
+<text x="380" y="102" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="17" fill="#F0F3F6" font-weight="700" text-anchor="start" >openlens tools</text>
+<text x="380" y="122" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#8B949E" font-weight="400" text-anchor="start" >MCP · CLI · Python · local</text>
+<rect x="376" y="140" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="432.0" y="156" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#F0F3F6" font-weight="400" text-anchor="middle" >read_document</text>
+<rect x="494" y="140" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="550.0" y="156" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#F0F3F6" font-weight="400" text-anchor="middle" >find_text</text>
+<rect x="376" y="170" width="112" height="24" rx="6" fill="#C8F560" stroke="#C8F560"/>
+<text x="432.0" y="186" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#0E1116" font-weight="600" text-anchor="middle" >check_fields</text>
+<rect x="494" y="170" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="550.0" y="186" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#F0F3F6" font-weight="400" text-anchor="middle" >check_quotes</text>
+<rect x="376" y="200" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="432.0" y="216" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#F0F3F6" font-weight="400" text-anchor="middle" >check_answer</text>
+<rect x="494" y="200" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="550.0" y="216" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#F0F3F6" font-weight="400" text-anchor="middle" >check_transcription</text>
+<rect x="376" y="230" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="432.0" y="246" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#F0F3F6" font-weight="400" text-anchor="middle" >zoom</text>
+<rect x="494" y="230" width="112" height="24" rx="6" fill="#1C222B" stroke="#2A313C"/>
+<text x="550.0" y="246" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#F0F3F6" font-weight="400" text-anchor="middle" >detect_objects</text>
+<circle cx="390" cy="280" r="11" fill="#F59E0B"/>
+<text x="390" y="284.5" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#0E1116" font-weight="700" text-anchor="middle" >3</text>
+<text x="410" y="285" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >verdict, with evidence</text>
+<rect x="376" y="298" width="228" height="150" rx="10" fill="#2A1F0B" stroke="#F59E0B" />
+<text x="390" y="324" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >total</text>
+<rect x="440" y="309" width="40" height="20" rx="5" fill="#F59E0B"/>
+<text x="460" y="324" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#0E1116" font-weight="700" text-anchor="middle" >fix</text>
+<text x="390" y="352" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#8B949E" font-weight="400" text-anchor="start" >page says</text>
+<text x="390" y="374" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15" fill="#F0F3F6" font-weight="700" text-anchor="start" >$3,750.00  [p1:l19]</text>
+<text x="390" y="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#8B949E" font-weight="400" text-anchor="start" >next to &quot;Total due:&quot;</text>
+<text x="390" y="422" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#8B949E" font-weight="400" text-anchor="start" >bbox [412,603,538,627]</text>
+<rect x="660" y="70" width="310" height="400" rx="10" fill="#FBFBF8"/>
+<text x="682" y="108" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="18" fill="#1F2328" font-weight="800" text-anchor="start" >INVOICE</text>
+<text x="948" y="108" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#9AA1AA" font-weight="400" text-anchor="end" >INV-2024-0042</text>
+<text x="682" y="140" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l4</text>
+<text x="732" y="140" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#1F2328" font-weight="400" text-anchor="start" >Date: 12 March 2024</text>
+<text x="682" y="162" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l5</text>
+<text x="732" y="162" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#1F2328" font-weight="400" text-anchor="start" >Bill to: Acme Corporation</text>
+<line x1="682" y1="200" x2="948" y2="200" stroke="#D0D4D9"/>
+<text x="682" y="228" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l11</text>
+<text x="732" y="228" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#1F2328" font-weight="400" text-anchor="start" >Design work</text>
+<text x="948" y="228" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#1F2328" font-weight="400" text-anchor="end" >$2,400.00</text>
+<text x="682" y="254" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l14</text>
+<text x="732" y="254" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#1F2328" font-weight="400" text-anchor="start" >Hosting (12 mo)</text>
+<text x="948" y="254" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#1F2328" font-weight="400" text-anchor="end" >$900.00</text>
+<text x="682" y="280" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l16</text>
+<text x="732" y="280" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#1F2328" font-weight="400" text-anchor="start" >Support</text>
+<text x="948" y="280" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#1F2328" font-weight="400" text-anchor="end" >$450.00</text>
+<line x1="682" y1="306" x2="948" y2="306" stroke="#D0D4D9"/>
+<text x="682" y="338" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l18</text>
+<text x="732" y="338" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="14" fill="#1F2328" font-weight="700" text-anchor="start" >Total due:</text>
+<text x="682" y="370" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l19</text>
+<rect x="726" y="350" width="128" height="30" rx="4" fill="#C8F560" class="glow" opacity=".22"/>
+<rect x="726" y="350" width="128" height="30" rx="4" fill="none" stroke="#5E8C00" stroke-width="2.5" class="pulse"/>
+<text x="732" y="371" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" fill="#1F2328" font-weight="800" text-anchor="start" >$3,750.00</text>
+<text x="682" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#9AA1AA" font-weight="400" text-anchor="start" >p1:l20</text>
+<text x="732" y="406" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12" fill="#1F2328" font-weight="400" text-anchor="start" >Please pay within 30 days.</text>
+<text x="815.0" y="454" font-family="ui-sans-serif,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="11" fill="#9AA1AA" font-weight="400" text-anchor="middle" >invoice.pdf · page 1</text>
+<path d="M300 255 L356 255" fill="none" stroke="#C8F560" stroke-width="2" class="flow" marker-end="url(#ah-C8F560)"/>
+<path d="M620 200 C650 200 610 360 654 360" fill="none" stroke="#8B949E" stroke-width="2" class="flow" marker-end="url(#ah-8B949E)"/>
+<path d="M656 382 C630 382 640 380 608 370" fill="none" stroke="#F59E0B" stroke-width="2" class="flow" marker-end="url(#ah-F59E0B)"/>
+<path d="M376 370 C340 370 330 341 304 341" fill="none" stroke="#F59E0B" stroke-width="2" class="flow" marker-end="url(#ah-F59E0B)"/>
+</svg>

@@ -230,7 +230,7 @@ def split_ocr_merges(words: List[Word]) -> List[Word]:
     by the aligner's 1:2 merge rule, so splitting is safe in both directions.
     """
     out: List[Word] = []
-    for w in words:
+    for w in _split_glued_values(words):
         t = w.text
         if w.conf >= 1.0 or "@" in t or "://" in t or t.lower().startswith("www.") or _DIGIT.search(t):
             out.append(w)
@@ -254,4 +254,54 @@ def split_ocr_merges(words: List[Word]) -> List[Word]:
                 bbox = (x, w.bbox[1], x + pw, w.bbox[3])
                 x += pw
             out.append(Word(text=p, bbox=bbox, conf=w.conf, page=w.page, line=w.line, source=w.source))
+    return out
+
+
+_LABEL_GLUE = re.compile(r"^([^\W\d_][^\s:]{0,30}:)(\S+)$")
+_MONTH_GLUE = re.compile(r"^([A-Za-z]{3,9}\.?)(\d{1,2}(?:st|nd|rd|th)?,?(?:\d{4})?)$")
+_DAY_YEAR_GLUE = re.compile(r"^(\d{1,2}(?:st|nd|rd|th)?,)(\d{4})$")
+
+
+def _split_word(w: Word, parts: List[str]) -> List[Word]:
+    total = sum(len(p) for p in parts) or 1
+    x = w.bbox[0] if w.bbox else 0.0
+    width = (w.bbox[2] - w.bbox[0]) if w.bbox else 0.0
+    out = []
+    for p in parts:
+        bbox = None
+        if w.bbox:
+            pw = width * len(p) / total
+            bbox = (x, w.bbox[1], x + pw, w.bbox[3])
+            x += pw
+        out.append(Word(text=p, bbox=bbox, conf=w.conf, page=w.page, line=w.line, source=w.source))
+    return out
+
+
+def _split_glued_values(words: List[Word]) -> List[Word]:
+    """Split OCR words that glue a label to its value or a month to its day:
+    ``Tax:$7,308.30`` -> ``Tax:`` ``$7,308.30``; ``September17,2023`` -> ``September`` ``17,`` ``2023``."""
+    from .values import MONTHS
+
+    out: List[Word] = []
+    for w in words:
+        t = w.text
+        if w.conf >= 1.0 or "://" in t or "@" in t:
+            out.append(w)
+            continue
+        parts = [t]
+        m = _LABEL_GLUE.match(t)
+        if m and not m.group(2).startswith("/"):
+            parts = [m.group(1), m.group(2)]
+        res = []
+        for p in parts:
+            m = _MONTH_GLUE.match(p)
+            if m and m.group(1).rstrip(".").lower() in MONTHS:
+                res.extend([m.group(1), m.group(2)])
+            else:
+                res.append(p)
+        final = []
+        for p in res:
+            m = _DAY_YEAR_GLUE.match(p)
+            final.extend([m.group(1), m.group(2)] if m else [p])
+        out.extend(_split_word(w, final) if len(final) > 1 else [w])
     return out

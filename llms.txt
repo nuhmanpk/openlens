@@ -1,69 +1,89 @@
 # openlens
 
-> openlens checks a vision-language model's (VLM) transcription of a PDF or image against the page itself. Its evidence comes from the PDF text layer, OCR, or a trusted reference text. It labels every word of the model output and reports a faithfulness score. Python >= 3.9. Core dependencies are only pillow and rapidfuzz. MIT license.
+> openlens is grounded document vision for AI agents. It reads PDFs and images exactly (PDF text layer, or local OCR for scans), gives every line a citable id like `p1:l4`, finds where text is, and checks what an agent or a vision model says about the document against the page: extracted fields, quotes, free-text answers and full transcriptions. Every result has page evidence (page, line id, pixel box) and a verdict: `pass`, `fix` or `reject`. Python >= 3.9, core dependencies pillow + rapidfuzz, MIT. Python API, CLI, JSON-schema tools and an MCP server.
 
-Use it to catch what a VLM changed or made up when it read a document: autocorrected typos, changed numbers, invented sentences and dropped lines. Markdown and HTML in the model output are ignored. Matching is layout-aware, so tables and columns can be read in any order. Numbers, dates, money, IDs, emails and URLs are "critical" and must match the page exactly.
+Use it before an agent states or saves anything it read in a document: numbers, amounts, dates, IDs, names, emails, URLs, quotes. Numbers, dates and IDs must match the page exactly; formatting does not matter (`1250` = `$1,250.00`, `2024-03-12` = `12 March 2024`). A value that is on the page but not next to its label (a subtotal given as the total) is a mismatch.
 
 ## Install
 
 ```bash
-pip install openlens                 # core: verify_text, reference text, custom readers
-pip install "openlens[pdf]"          # + PyMuPDF: PDF input and the PDF text layer
-pip install "openlens[tesseract]"    # + pytesseract: OCR (also needs the tesseract binary, e.g. brew/apt install tesseract)
-pip install "openlens[doctr]"        # + python-doctr[torch]: docTR OCR
-pip install "openlens[hf]"           # + transformers, torch, accelerate: Hugging Face OCR/VLM readers and witnesses
-pip install "openlens[all]"          # pdf + tesseract + hf (not doctr)
+pip install "openlens[agent]"        # recommended: PDF text layer + RapidOCR (ONNX, no torch) + MCP server
+pip install openlens                 # core only
+pip install "openlens[pdf]"          # PDFs
+pip install "openlens[ocr]"          # scans and photos via RapidOCR
+pip install "openlens[tesseract]"    # Tesseract OCR (needs the tesseract binary)
+pip install "openlens[detect]"       # object detection by name (transformers + torch)
 ```
-
-The default reader is `"auto"`, which needs `pytesseract` installed even for PDFs that have a text layer. If you installed only `[pdf]`, pass `reader="pdf"`.
-
-## Labels
-
-Each word of the model output gets one label. Each run of dropped page words gets `omitted`.
-
-- `confirmed`: matches the page exactly.
-- `normalized`: same word, with only case, punctuation, spacing, unicode form or OCR look-alike differences (0/O, 1/l, rn/m). Counted as faithful.
-- `rewritten`: the page has something at that spot, but the model wrote different text (for example it autocorrected a typo or changed a number).
-- `unsupported`: there is no evidence on the page for the word. It is likely invented.
-- `omitted`: on the page but missing from the model output.
-
-`score` is the share of output words the page supports (0 to 1). `coverage` is the share of page words that reached the output.
 
 ## Python
 
 ```python
 import openlens
 
-vlm_text = open("vlm_output.md", encoding="utf-8").read()   # what the VLM wrote for invoice.pdf
-report = openlens.verify("invoice.pdf", vlm_text)
+doc = openlens.open("invoice.pdf")         # cached; nothing is OCR'd until needed
+print(doc.read())                          # "[p1:l19] $3,750.00" lines; .to_dict() has boxes
+doc.find("Total due")                      # [Match(text, page, line, bbox, score, kind, critical_mismatch)]
 
-print(report.summary())
-print(report.score, report.coverage, report.counts)
-for s in report.issues:   # critical first, then unsupported > rewritten > omitted
-    print(s.label.value, repr(s.text), "page says:", repr(s.evidence), "critical" if s.critical else "")
+r = doc.check_fields({"total": "$3,570.00", "date": "2024-03-12"})
+r.verdict                                  # "pass" | "fix"
+r["total"].status, r["total"].page_value   # "mismatch", "$3,750.00"
+r.to_agent()                               # compact JSON: only the problems
+r.corrected()                              # values with mismatches replaced by the page's
 
-if not report.passed(min_score=0.95):   # also fails on any critical rewritten/unsupported token
-    raise SystemExit("transcription not faithful")
+q = doc.check_quotes(["Please pay within 30 days."])   # verbatim | close (with diff) | absent
+g = doc.ground("The total is $3,750.00, due in 30 days.")
+g.verdict, g.feedback(), g.cited()         # cited() adds [p1:l19] after supported facts
+
+rep = doc.check(vlm_markdown)              # word-level transcription check (Report)
+rep.verdict(), rep.to_agent(), rep.corrected_text()
+
+z = doc.zoom(line="p1:l19")                # z.image (upscaled crop), z.text, z.reread
 ```
 
-Without a document, you can compare against a trusted text: `openlens.verify_text(model_text, reference_text)`.
+Pages are 1-based in all arguments and outputs. Boxes are `[x0, y0, x1, y1]` in page pixels.
+
+## Tools and MCP
+
+```python
+from openlens import tools
+tools.anthropic(); tools.openai()          # tool definitions
+tools.call("check_fields", {"file": "invoice.pdf", "fields": {"total": "$3,570.00"}})   # -> dict, errors as {"error": ...}
+```
+
+Tools: `read_document`, `find_text`, `check_fields`, `check_quotes`, `check_answer`, `check_transcription`, `search_documents`, `diff_documents`, `zoom`, `detect_objects`.
+
+Many documents: `openlens.search(paths, query)` (files, folders, globs; hits carry `file`) and `openlens.diff(old, new)` (line-level changes; changed numbers/dates/IDs marked `critical`).
+
+Coding agents: `openlens setup claude-code|codex|cursor|claude-desktop [--project] --write` registers the MCP server (and the skill / an AGENTS.md note). Without `--write` it only prints the plan.
+
+MCP server: `openlens mcp` (stdio). Config: `{"mcpServers": {"openlens": {"command": "openlens", "args": ["mcp"]}}}`. Claude Code: `claude mcp add openlens -- openlens mcp`.
 
 ## CLI
 
 ```bash
-openlens verify invoice.pdf --text vlm_output.md --min-score 0.95 --json report.json --report report.html
-echo $?    # 0 = passed (or no --min-score), 1 = gate failed
+openlens read invoice.pdf
+openlens find invoice.pdf "Total due"
+openlens fields invoice.pdf '{"total": "$3,570.00"}'
+openlens quotes invoice.pdf "Please pay within 30 days."
+openlens answer invoice.pdf draft.md
+openlens check invoice.pdf -t vlm_output.md --gate --corrected fixed.md
+openlens zoom invoice.pdf --line p1:l19 -o crop.png
+openlens search "net 30" contracts/ invoices/*.pdf
+openlens diff contract_v1.pdf contract_v2.pdf
+openlens read docs/ --jsonl --pages 1-3
 ```
 
-`--text` takes a file path, `-` for stdin, or the literal text.
+JSON output when piped (`--json` / `--plain` to force). Exit codes: 0 pass, 1 needs fixing, 2 error (JSON on stderr).
 
 ## Docs
 
-- [llms-full.txt](llms-full.txt): full reference covering every parameter, the Report API, the JSON schema, CLI flags, readers, HF presets, witnesses, recipes and limitations ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/llms-full.txt))
-- [AGENTS.md](AGENTS.md): for agents developing this repository (layout, tests, invariants, releases) ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/AGENTS.md))
-- [README.md](README.md): project readme ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/README.md))
+- [llms-full.txt](llms-full.txt): full reference: every method, tool, JSON key, CLI flag, reader, recipe and limitation ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/llms-full.txt))
+- [skills/openlens/SKILL.md](skills/openlens/SKILL.md): agent skill: when to verify and how to act on each verdict
+- [AGENTS.md](AGENTS.md): for agents developing this repository ([GitHub](https://github.com/nuhmanpk/openlens/blob/main/AGENTS.md))
+- [README.md](README.md): project readme
 
 ## Optional
 
+- [examples/claude_agent.py](examples/claude_agent.py): Claude tool-use loop with openlens tools
 - [Source code](https://github.com/nuhmanpk/openlens): `src/openlens/`
 - [Issues](https://github.com/nuhmanpk/openlens/issues)

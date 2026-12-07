@@ -76,10 +76,11 @@ class Report:
 
     @property
     def issues(self) -> List[Span]:
-        """Everything that is not faithful, most serious first."""
+        """Everything that is not faithful, most serious first: changed or invented critical
+        tokens, then other changed or invented words, then dropped page text."""
         order = {Label.UNSUPPORTED: 0, Label.REWRITTEN: 1, Label.OMITTED: 2}
         bad = [s for s in self.spans if s.label not in FAITHFUL]
-        return sorted(bad, key=lambda s: (not s.critical, order.get(s.label, 9)))
+        return sorted(bad, key=lambda s: (s.label is Label.OMITTED, not s.critical, order.get(s.label, 9)))
 
     @property
     def unsupported(self) -> List[Span]:
@@ -113,13 +114,118 @@ class Report:
             "score": round(self.score, 4),
             "coverage": round(self.coverage, 4),
             "counts": self.counts,
-            "page_scores": {str(k): round(v, 4) for k, v in self.page_scores().items()},
+            "verdict": self.verdict(),
+            "page_scores": {str(k + 1): round(v, 4) for k, v in self.page_scores().items() if k >= 0},
             "reader": self.reader,
             "witnesses": self.witnesses,
             "timings_ms": {k: round(v * 1000, 2) for k, v in self.timings.items()},
             "spans": [s.to_dict() for s in self.spans],
             "text": self.text,
         }
+
+    # --- for agents ----------------------------------------------------------
+
+    def verdict(self, min_score: float = 0.95) -> str:
+        """``pass`` (faithful enough, nothing critical changed), ``fix`` (usable after the
+        fixes in :meth:`fixes`) or ``reject`` (less than half the output is supported)."""
+        if self.passed(min_score):
+            return "pass"
+        return "reject" if self.score < 0.5 else "fix"
+
+    def fixes(self, drop_unsupported: bool = True) -> List[dict]:
+        """Edits that make the output match the page, as character ranges of :attr:`text`:
+        ``{"op": "replace", "start", "end", "text", "was"}`` for changed words and
+        ``{"op": "delete", "start", "end", "was"}`` for unsupported ones. Dropped page
+        text cannot be placed by offset; it is in :attr:`omitted`."""
+        out: List[dict] = []
+        for s in self.output_spans:
+            if s.start is None:
+                continue
+            if s.label is Label.REWRITTEN and s.evidence:
+                prev = out[-1] if out else None
+                if prev and prev["op"] == "replace" and prev["text"] == s.evidence and s.start - prev["end"] <= 1:
+                    prev["end"] = s.end
+                    prev["was"] = self.text[prev["start"] : s.end]
+                    continue
+                out.append({"op": "replace", "start": s.start, "end": s.end, "text": s.evidence, "was": s.text})
+            elif s.label is Label.UNSUPPORTED and drop_unsupported:
+                prev = out[-1] if out else None
+                if prev and prev["op"] == "delete" and not self.text[prev["end"] : s.start].strip():
+                    prev["end"] = s.end
+                    prev["was"] = self.text[prev["start"] : s.end]
+                    continue
+                out.append({"op": "delete", "start": s.start, "end": s.end, "was": s.text})
+        return out
+
+    def corrected_text(self, drop_unsupported: bool = True) -> str:
+        """The model output with :meth:`fixes` applied: changed words put back to what the
+        page says and (by default) unsupported words removed. Markup is kept."""
+        t = self.text
+        for f in sorted(self.fixes(drop_unsupported), key=lambda f: -f["start"]):
+            a, b = f["start"], f["end"]
+            if f["op"] == "replace":
+                t = t[:a] + f["text"] + t[b:]
+            else:
+                # take one adjacent space with the deleted run
+                if b < len(t) and t[b] == " ":
+                    b += 1
+                elif a > 0 and t[a - 1] == " ":
+                    a -= 1
+                t = t[:a] + t[b:]
+        return t
+
+    def feedback(self, max_items: int = 8) -> str:
+        """A short note an agent can act on (or put in a re-try prompt). ``""`` if it passed."""
+        if self.verdict() == "pass":
+            return ""
+        parts = []
+        for s in self.issues[:max_items]:
+            pg = f" (p{s.page + 1})" if s.page is not None else ""
+            if s.label is Label.REWRITTEN:
+                parts.append(f"wrote {s.text!r} but the page says {s.evidence!r}{pg}")
+            elif s.label is Label.UNSUPPORTED:
+                parts.append(f"{s.text!r} is not on the page{pg}")
+            else:
+                parts.append(f"left out {s.text!r}{pg}")
+        more = len(self.issues) - max_items
+        tail = f"; and {more} more" if more > 0 else ""
+        return "Not faithful to the page: " + "; ".join(parts) + tail + "."
+
+    def to_agent(self, max_issues: int = 25, min_score: float = 0.95) -> dict:
+        """Compact JSON for an agent: verdict, scores, the worst issues with page
+        evidence and a fix for each, and a one-line feedback note."""
+        fixes = {(f["start"]): f for f in self.fixes()}
+        issues = []
+        for s in self.issues[:max_issues]:
+            d = {"label": s.label.value, "text": s.text}
+            if s.evidence and s.label is not Label.OMITTED:
+                d["page_text"] = s.evidence
+            if s.page is not None:
+                d["page"] = s.page + 1
+            if s.bbox:
+                d["bbox"] = [int(round(v)) for v in s.bbox]
+            if s.start is not None:
+                d["start"], d["end"] = s.start, s.end
+            if s.critical:
+                d["critical"] = True
+            f = fixes.get(s.start) if s.start is not None else None
+            if f:
+                d["fix"] = {k: v for k, v in f.items() if k in ("op", "text", "start", "end")}
+            issues.append(d)
+        out = {
+            "verdict": self.verdict(min_score),
+            "score": round(self.score, 4),
+            "coverage": round(self.coverage, 4),
+            "counts": self.counts,
+            "critical": sum(1 for s in self.output_spans if s.critical and s.label not in FAITHFUL),
+            "issues": issues,
+        }
+        if len(self.issues) > max_issues:
+            out["more_issues"] = len(self.issues) - max_issues
+        fb = self.feedback()
+        if fb:
+            out["feedback"] = fb
+        return out
 
     def to_json(self, path: Union[str, Path, None] = None, indent: int = 2) -> str:
         s = json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)

@@ -1,8 +1,20 @@
 # openlens: full reference
 
-> openlens checks a vision-language model's (VLM) transcription of a PDF or image against the page itself. Its evidence comes from the PDF text layer, OCR, or a trusted reference text. It labels every word of the model output (confirmed, normalized, rewritten, unsupported) and every dropped run of page words (omitted), then computes a faithfulness score. Core dependencies: pillow, rapidfuzz. Python >= 3.9. Repository: https://github.com/nuhmanpk/openlens
+> openlens is grounded document vision for AI agents. It reads PDFs and images exactly (PDF text layer, else local OCR), gives every line a citable id and a pixel box, finds where text is, and checks what an agent or a vision model says about a document against the page: extracted fields (`check_fields`), quotes (`check_quotes`), free-text answers (`ground`), and full transcriptions (`check` / `verify`). Every result points to a page, a line id and a box, and comes with a verdict and the fix. Everything runs locally. Core dependencies: pillow, rapidfuzz. Python >= 3.9. Repository: https://github.com/nuhmanpk/openlens
 
 This file is the complete usage reference. For a short overview, see llms.txt. For work on the repository itself, see AGENTS.md.
+
+```
+CONVENTIONS
+  pages      1-based in every argument and output (doc.page(1), pages=[1,3], "page": 1).
+             Internals are 0-based: Page.index, Line.page, Match.page, Span.page (Python attrs).
+             openlens.verify(pages=...) also takes 0-based indices (legacy).
+  line ids   "p{page}:l{n}", both 1-based, e.g. "p1:l4". Stable for a given file + reader.
+             Resolve with doc.line("p1:l4"); pass to doc.zoom(line=...).
+  bbox       [x0, y0, x1, y1] in page-image pixels (ints in JSON). PDFs are rendered at dpi=200
+             by default, so an A4 page is 1653x2339 px.
+  verdicts   "pass" | "fix" (| "reject" for transcriptions whose score < 0.5).
+```
 
 ---
 
@@ -10,281 +22,660 @@ This file is the complete usage reference. For a short overview, see llms.txt. F
 
 | Command | Adds | Needed for |
 |---|---|---|
-| `pip install openlens` | pillow, rapidfuzz | `verify_text`, `reference=` text, custom `Reader` subclasses, image loading |
+| `pip install openlens` | pillow, rapidfuzz | images, `verify_text`, `reference=` text, custom readers |
 | `pip install "openlens[pdf]"` | pymupdf>=1.23 | PDF input; the `pdf` reader (text layer) |
-| `pip install "openlens[tesseract]"` | pytesseract>=0.3.10 | the `tesseract` reader, and the default `auto` reader on pages without a text layer (text-layer PDFs don't need it). Also needs the `tesseract` binary on PATH (`brew install tesseract`, `apt install tesseract-ocr`). Other languages need their traineddata packs. |
-| `pip install "openlens[doctr]"` | python-doctr[torch]>=0.9 | the `doctr` reader (weights download on first use) |
-| `pip install "openlens[hf]"` | transformers>=4.49, torch>=2.1, accelerate>=0.30 | `hf:<model>` readers, HF witnesses, `openlens transcribe` |
-| `pip install "openlens[all]"` | pdf + tesseract + hf | everything except doctr |
-
-Typical setup for PDFs and scans: `pip install "openlens[pdf,tesseract]"` plus the tesseract binary.
+| `pip install "openlens[ocr]"` | rapidocr>=3.0, onnxruntime>=1.16 | the `rapidocr` reader; default OCR for scans and images. No torch, no system binary, models bundled (offline) |
+| `pip install "openlens[mcp]"` | mcp>=1.10 | `openlens mcp` |
+| `pip install "openlens[agent]"` | pdf + ocr + mcp | recommended agent setup |
+| `pip install "openlens[tesseract]"` | pytesseract>=0.3.10 | the `tesseract` reader. Also needs the `tesseract` binary on PATH (`brew install tesseract`, `apt install tesseract-ocr`) |
+| `pip install "openlens[doctr]"` | python-doctr[torch]>=0.9 | the `doctr` reader |
+| `pip install "openlens[hf]"` | transformers>=4.49, torch>=2.1, torchvision>=0.16, accelerate>=0.30 | `hf:<model>` readers, HF witnesses, `openlens transcribe` |
+| `pip install "openlens[detect]"` | transformers>=4.49, torch>=2.1, torchvision>=0.16 | `doc.detect`, `detect_objects` tool (OWLv2) |
+| `pip install "openlens[all]"` | pdf + ocr + mcp + tesseract + hf + detect | everything except doctr |
+| `pip install "openlens[dev]"` | pytest, pymupdf, pytesseract | running the test suite |
 
 Heavy dependencies are imported lazily, on first use of the feature that needs them.
 
----
+`reader="auto"` (the default everywhere) decides per page:
+1. PDF page with >= 5 text-layer words: the text layer (`source == "pdf"`, exact, conf 1.0). The page is never rasterized.
+2. Otherwise (scanned PDF page, image file): OCR with the best installed engine: RapidOCR if `rapidocr` imports, else Tesseract if `pytesseract` imports and the `tesseract` binary is on PATH.
+3. Neither installed: `ImportError("this page has no text layer, so it needs OCR. Install one: pip install 'openlens[ocr]' (RapidOCR, no system deps) or pip install 'openlens[tesseract]' plus the tesseract binary")`.
 
-## 2. What the labels mean
-
-The model output is split into words. Markdown and HTML markup is blanked out first, unless `markup=False`. Tokens made only of punctuation are skipped. Each remaining word is compared with the page evidence and gets one label:
-
-| Label | Meaning | Counted as faithful |
-|---|---|---|
-| `confirmed` | Identical to the page word. Only unicode compatibility forms and quote/dash styles are folded. | yes |
-| `normalized` | Same word up to case, edge punctuation, spacing (`can not` vs `cannot`), unicode form, or an OCR look-alike (0/O, 1/l/I, rn/m, cl/d, ...) when the reader was unsure (conf < 0.93; < 0.6 for critical tokens). For critical tokens: identical alphanumerics (`$3,750.00` = `3750.00`). | yes |
-| `rewritten` | The page has a word at that spot, but the model wrote something different: an autocorrected typo, a changed number, or an expanded abbreviation (`Corp` -> `Corporation`). | no |
-| `unsupported` | No evidence on the page. Likely invented. | no |
-| `omitted` | One span per run of page words (on one line) that are missing from the output. `text` is the page text. | no |
-
-Critical tokens contain a digit, or are an email or a URL. That covers numbers, dates, money, IDs, emails and URLs. They are never accepted on similarity: if their alphanumerics differ from the page they are `rewritten` with reason `critical_mismatch`, or `unsupported` when `strict=True`. There is one exception. When an OCR reader was very unsure (conf < 0.6) and read a look-alike letter inside the token (page `l250` or `INV-2O24` for model `1250` or `INV-2024`), the token is `normalized` with reason `ocr_confusable`. This never applies when both sides are purely numeric, and never with the PDF text layer (conf 1.0).
-
-Alignment is layout-aware. It anchors exact runs, finds moved blocks of 3 or more tokens (columns, sidebars), matches table and form cells by position when the reader gives boxes, and aligns the remaining gaps with DP that allows 1:1, 1:2 and 2:1 pairings. Words hyphenated across lines are joined on both sides. List markers such as `1.` at the start of a line are optional, so they are ignored when they are not printed on the page.
-
-### Reason values (`Span.reason`)
-
-| reason | Set when |
-|---|---|
-| `""` | Default. No extra explanation. |
-| `critical_mismatch` | A critical token differs from the page (label `rewritten`, or `unsupported` with `strict=True`). Witnesses never rescue these. |
-| `substituted` | `unsupported`, but unmatched page words sit in the same gap. `evidence` holds those words. |
-| `no_evidence` | `unsupported` with nothing on the page in that gap. `evidence` is `null`. `bbox` and `page` come from the nearest matched neighbour. |
-| `spacing` | `normalized` where the token split differs (1:2 or 2:1 merge or split). |
-| `ocr_confusable` | `normalized` because the difference is an OCR look-alike and the reader conf was < 0.93 (< 0.6 for critical tokens). |
-| `low_reader_confidence` | `rewritten`, but the reader confidence for the evidence was < 0.5. |
-| `recheck` | Originally `unsupported`. A targeted re-read of that page region found it, so it became `confirmed` or `normalized`. `bbox` is the re-read region. |
-| `consensus_rescue` | Originally `rewritten` or `unsupported` with an unsure reader. At least 2/3 of 2 or more witnesses agree with the model, so it became `normalized`. |
-| `witnesses_disagree` | Appended (comma-separated, for example `spacing,witnesses_disagree`) to a `normalized` token when 2 or more witnesses were used and fewer than 1/3 agree. The label is not changed. |
+The OCR engine is only built when a page needs it, so text-layer PDFs work with `[pdf]` alone.
 
 ---
 
-## 3. Python API
+## 2. Python API: the agent surface
 
 ```python
-from openlens import verify, verify_text, Report, Label, Span, Word, __version__
+import openlens
+doc = openlens.open("invoice.pdf")
 ```
 
-### 3.1 `verify`
+Top-level names: `open, tools, Doc, Zoom, Line, Match, Reading, FieldResult, FieldsReport, Claim, GroundReport, QuoteResult, QuotesReport, verify, verify_text, Report, Label, Span, Word, __version__`. Also importable: `openlens.values`, `openlens.detect.Detection`, `openlens.readers`.
+
+All examples in this section use this one-page invoice (the builder from tests/test_agent.py):
+
+```python
+import pymupdf
+ROWS = [(72, 72, "ACME Corporation"), (72, 94, "INVOICE INV-2024-0042"), (72, 130, "Invoice date:"),
+        (200, 130, "12 March 2024"), (72, 152, "Bill to:"), (200, 152, "Jane Doe, 4 Elm Street"),
+        (72, 200, "Item"), (300, 200, "Qty"), (400, 200, "Amount"), (72, 222, "Widget A"), (300, 222, "3"),
+        (400, 222, "$450.00"), (72, 244, "Widget B"), (300, 244, "5"), (400, 244, "$3,300.00"),
+        (72, 280, "Subtotal"), (400, 280, "$3,750.00"), (72, 302, "Total due:"), (400, 302, "$3,750.00"),
+        (72, 340, "Please pay within 30 days. Contact billing@acme.example.")]
+d = pymupdf.open(); p = d.new_page(width=595, height=842)
+for x, y, t in ROWS:
+    p.insert_text((x, y), t, fontsize=11)
+d.save("invoice.pdf")
+```
+
+### 2.1 `openlens.open`
+
+```python
+openlens.open(source, *, reader="auto", lang="eng", dpi=200, cache=True) -> Doc
+```
+
+- `source`: path (str/Path), raw bytes (PDF detected by the `%PDF-` header), a PIL image, or a list of PIL images (one per page). Multi-frame TIFFs become several pages. Missing file: `FileNotFoundError("no such file: ...")`.
+- `reader`: spec string (section 7) or a `Reader` instance. `lang`: Tesseract language(s), e.g. `"eng+deu"`. `dpi`: PDF render resolution (boxes and OCR use it).
+- Lazy: opening loads the PDF and its text layer; nothing is OCR'd or rasterized until a page is needed. Each page is read once and indexed; later calls reuse it.
+- Cache: with `cache=True`, an LRU of 8 `Doc`s (`openlens.doc.CACHE_SIZE`) keyed by (resolved path, mtime_ns, size) or sha1 of bytes, plus `(reader, lang, dpi)`. Opening the same unchanged file with the same settings returns the same object. Not cached: PIL inputs, `Reader` instances, missing paths, `cache=False`. A modified file gets a new `Doc`.
+
+`Doc(source, *, reader="auto", lang="eng", dpi=200, pages=None)` constructs without the cache (`pages` here are 0-based indices to load).
+
+### 2.2 `Doc`
+
+| Member | Signature / type | Behavior |
+|---|---|---|
+| `name` | str | Path, `"bytes"` or `"image"`. |
+| `pages` | `list[Page]` | Loaded pages (`Page.index` 0-based, `.image` PIL, rendered lazily for PDFs, `.width`, `.height`, `.words`). |
+| `page_count` | int | `len(pages)`. |
+| `page_numbers` | `list[int]` | 1-based numbers, e.g. `[1]`. |
+| `page(number)` | -> `Page` | 1-based. Unknown: `ValueError("no page 2; document has pages [1]")`. |
+| `reader` | `Reader` | Built from the spec on first use. |
+| `words(pages=None)` | -> `list[Word]` | Page words (reads pages as needed). |
+| `lines(pages=None)` | -> `list[Line]` | Lines in reading order. |
+| `line(line_id)` | -> `Line` | Resolve `"p1:l4"`. Bad format or out of range: `ValueError`. |
+| `read(pages=None, *, max_chars=None)` | -> `Reading` | Text with line ids and boxes. `max_chars` stops at a line boundary and sets `truncated=True`. |
+| `text` | str | All text without ids (`read().plain`). |
+| `find(query, *, k=5, min_score=0.6, pages=None)` | -> `list[Match]` | Where `query` appears (2.4). |
+| `check_fields(fields, *, pages=None)` | -> `FieldsReport` | 2.5 |
+| `check_quotes(quotes, *, pages=None)` | -> `QuotesReport` | `quotes`: str or list of str. 2.6 |
+| `ground(answer, *, pages=None)` | -> `GroundReport` | 2.7 |
+| `check(text, *, pages=None, **kwargs)` | -> `Report` | Word-level transcription check (section 3). `text`: one string or one per selected page. kwargs: `witnesses, strict, markup, rewrite_threshold, recheck`. |
+| `zoom(page=None, bbox=None, *, line=None, query=None, scale=2.0, pad=12, reread=True)` | -> `Zoom` | 2.8 |
+| `detect(labels, *, pages=None, threshold=0.2, detector=None)` | -> `list[Detection]` | 2.9 |
+| `overlay(page, boxes, *, color="#F43F5E")` | -> PIL.Image | 1-based `page` image with rectangles (width 3) for each item of `boxes`: a bbox, or anything with a `.bbox` (Match, FieldResult, Detection...). Falsy boxes are skipped. |
+
+`pages=` everywhere is an int or a list of 1-based ints; `None` = all pages. `pages=0` raises `ValueError("pages are 1-based; got 0")`; an absent page raises `ValueError("no page N; ...")`.
+
+### 2.3 `Reading`, `Line`
+
+`Reading(pages: list[dict], truncated: bool)`:
+- `str(reading)` / `.text`: per page a header `# page 1 (pdf, 1653x2339px)` (source, size), then `[p1:l4] text` per line; ends with `[truncated: pass pages= or a larger max_chars]` when truncated.
+- `.plain`: lines joined by `\n`, pages by a blank line, no ids.
+- `.to_dict()`: `{"pages": [{"page", "source", "width", "height", "lines": [{"line", "text", "bbox"}]}], "truncated"}`. `source` is `pdf`, `rapidocr`, `tesseract`, ... per page.
+
+`Line` (dataclass): `id` (`"p1:l4"`), `page` (0-based), `text` (words joined by a space), `bbox` (union of word boxes, float tuple or None), `words` (indices into the page word list). `to_dict() -> {"line", "text", "bbox"}`.
+
+### 2.4 `find` and `Match`
+
+`find` slides word windows of `n-d`, `n`, `n+d` words over each page (`n` = query word count, `d = max(1, n // 10)`), scores normalized text with rapidfuzz `ratio`, keeps windows `>= min_score`, drops overlapping ones, sorts exact-ish matches first then by score, and returns the top `k`. Matching ignores case, punctuation, spacing and line breaks, and tolerates OCR noise; a match spanning lines reports the line it starts on.
+
+`Match` (dataclass):
+
+| Field | Meaning |
+|---|---|
+| `text` | What the page says there. |
+| `page` | 0-based page index (use `.evidence()` for 1-based). |
+| `bbox` | Union box of the matched words. |
+| `line` | Line id where the match starts. |
+| `score` | Similarity 0..1. |
+| `kind` | `exact` (same characters up to unicode/quote/dash forms), `normalized` (same alphanumerics: case, punctuation, spacing differ), `equivalent` (same number or date written differently; produced only by `check_fields` and `ground`, never by `find`), `fuzzy` (anything else). |
+| `words` | Word range `(start, end)` on the page. |
+| `critical_mismatch` | The query has a critical token (number, date, amount, ID, email, URL: anything containing a digit, or an email/URL) that is not in the matched text. |
+
+- `exact` property: `kind in (exact, normalized, equivalent) and not critical_mismatch`. Use this, not `kind`, to decide "is it on the page".
+- `evidence() -> {"page", "line", "bbox", "text"}` (page 1-based, bbox ints).
+- `to_dict()`: evidence + `score` (3 places), `kind`, and `critical_mismatch: true` only when set.
+
+```python
+[m.to_dict() for m in doc.find("$3,750.00")][:2]
+# [{'page': 1, 'line': 'p1:l17', 'bbox': [1111, 745, 1247, 787], 'text': '$3,750.00', 'score': 1.0, 'kind': 'exact'},
+#  {'page': 1, 'line': 'p1:l19', 'bbox': [1111, 806, 1247, 848], 'text': '$3,750.00', 'score': 1.0, 'kind': 'exact'}]
+doc.find("Total due $3,570.00")[0].to_dict()
+# {'page': 1, 'line': 'p1:l18', 'bbox': [200, 806, 1247, 848], 'text': 'Total due: $3,750.00',
+#  'score': 0.947, 'kind': 'fuzzy', 'critical_mismatch': True}
+```
+
+### 2.5 `check_fields`: `FieldsReport`, `FieldResult`
+
+```python
+r = doc.check_fields({"invoice_number": "INV-2024-0042", "date": "2024-03-12", "total": "$3,570.00",
+                      "customer": {"name": "Jane Doe"}, "po": "PO-7781", "paid": False, "note": None,
+                      "lines": [{"amount": 450}]})
+print(r)
+```
+```
+fix   found 4  mismatch 1  missing 1
+  ok        invoice_number = 'INV-2024-0042' [p1:l2]
+  ok        date = '2024-03-12' [p1:l4]
+  MISMATCH  total = '$3,570.00', page says '$3,750.00' [p1:l19]
+            next to the 'Total' label
+  ok        customer.name = 'Jane Doe' [p1:l6]
+  MISSING   po = 'PO-7781'
+  ok        lines.0.amount = '450' [p1:l12]
+```
+
+Flattening (`openlens.fields.flatten`): nested dicts and lists become dotted keys (`customer.name`, `lines.0.amount`). `None` and booleans are skipped; values are `str()`-ed (floats that are whole print without `.0`) and stripped; empty strings are skipped. Top-level keys that already contain dots are kept as given.
+
+`label_of(key)`: the last non-numeric key part, camelCase split, `_`/`-` to spaces, lowercased: `"line_items.0.unitPrice" -> "unit price"`. Labels shorter than 2 alphanumeric characters are not used.
+
+Per field (`check_field`):
+1. Search the value (`find` with `k=8, min_score=0.5`); hits with `.exact` count. If none, look for equivalents: page spans of 1-2 words (numbers) or 1-4 words (dates) that `values.equivalent` accepts.
+2. Search the label (`min_score=0.75`, needs a box; a label of 2+ words must match 2+ page words). If found, read the value next to it: words to the right on the same row (skipping the rest of a multi-word label up to a word ending in `:`; for a critical value, starting at the first critical word or month name, and if the row has none, looking below instead), else the first row below the label (within 2.5 label heights; slight box overlap tolerated; words on the label's own row ignored). It takes as many words as the value has; for a date, the longest run of up to 4 words that parses as a date.
+3. Value found on the page:
+   - pick the occurrence closest to the label (if any);
+   - if the label's own value is a different value of the same kind (both numbers, both dates, ...; not plain text) and the picked occurrence's box does not overlap the value at the label, the field is a `mismatch` with `page_value` = the label's value and note `"value appears at p1:l12, but the 'Total due:' label at p1:l18 has '$3,750.00'"`. This catches the subtotal given as the total, or a value from the wrong row;
+   - otherwise `found`, `match` = the hit's kind (`exact`, `normalized`, `equivalent`).
+4. Value not found:
+   - if the label's value has the same kind or >= 0.5 similarity: `mismatch`, note `"next to the 'Total' label"`;
+   - else a close match (score >= 0.6 with a critical mismatch, or >= 0.75): `mismatch` (closest to the label first), no note;
+   - else `missing`.
+
+`FieldResult` (dataclass): `key`, `value` (str), `status` (`found | mismatch | missing`), `match` (`exact | normalized | equivalent` for found, `fuzzy` for mismatch, None for missing), `page_value` (what the page says; for mismatch the value to use instead; trimmed of edge `:;,`), `page` (1-based), `line`, `bbox`, `note` (str, may be empty), `ok` (property: status == found), `to_dict()` (omits match/page_value/page/line/bbox/note when absent).
+
+`FieldsReport`: `fields: list[FieldResult]`; `counts` (`{"found", "mismatch", "missing"}`); `score` (share found; 1.0 if empty); `issues` (non-found, mismatches first); `verdict` (`pass` if no issues, else `fix`; never `reject`); `passed()`; `corrected() -> dict[str, str]` (flat keys; mismatches replaced by `page_value`, missing keep their value); `r["total"]` (KeyError if absent); iteration; `len`; `to_dict()` (verdict, score, counts, all fields); `to_agent()` (verdict, counts, issues only); `summary()` / `str()`.
+
+```python
+r.corrected()
+# {'invoice_number': 'INV-2024-0042', 'date': '2024-03-12', 'total': '$3,750.00', 'customer.name': 'Jane Doe',
+#  'po': 'PO-7781', 'lines.0.amount': '450'}
+print(doc.check_fields({"total_due": "$450.00"}))
+# fix   found 0  mismatch 1  missing 0
+#   MISMATCH  total_due = '$450.00', page says '$3,750.00' [p1:l19]
+#             value appears at p1:l12, but the 'Total due:' label at p1:l18 has '$3,750.00'
+```
+
+### 2.6 `check_quotes`: `QuotesReport`, `QuoteResult`
+
+Each quote is searched (`min_score=0.5`, best hit). Status:
+- `verbatim`: same alphanumerics as the page span (case, punctuation, spacing, line breaks ignored), or a word alignment finds no differences.
+- `close`: on the page with words changed; `score >= 0.8`, or `score >= 0.6` and at most `max(1, words // 4)` diff entries.
+- `absent`: no hit, or too different (then `page`/`line`/`page_text` still point at the nearest text).
+
+`QuoteResult`: `quote`, `status`, `score`, `page_text`, `page` (1-based), `line`, `bbox`, `diff`, `ok` (verbatim). `diff` is a list of `{"quote": <quote words>, "page": <page words>}`; a side is `""` for words only in the quote (invented) or only on the page (dropped); adjacent one-sided entries are merged. `to_dict()` has `quote, status, score` and, when located, `page, line, bbox, page_text`, plus `diff` when non-empty.
+
+`QuotesReport`: `quotes`, `counts` (`verbatim, close, absent`), `verdict` (`pass` if all verbatim, else `fix`), `passed()`, iteration, `len`, `[i]`, `to_dict()` (all quotes), `to_agent()` (non-verbatim only), `summary()`.
+
+```python
+print(doc.check_quotes(["Please pay within 30 days.", "Please pay within 60 days", "Thank you for your business"]))
+# fix   verbatim 1  close 1  absent 1
+#   verbatim  'Please pay within 30 days.' [p1:l20]
+#   close     'Please pay within 60 days' [p1:l20]
+#             quote '60' / page '30'
+#   absent    'Thank you for your business'
+```
+
+### 2.7 `ground`: `GroundReport`, `Claim`
+
+`doc.ground(answer)` extracts the mechanically checkable claims from prose (`openlens.ground.extract_claims`), in this order, without overlaps:
+1. Quotes: text in `"..."` or `“...”`, 3-400 characters, no newline, with 2+ words or a critical token. Kind `quote`. Offsets exclude the quote marks.
+2. Dates written with a month name or ISO: `2024-03-12`, `12 March 2024` / `12th Mar. 2024` / `12 March, 2024`, `March 12, 2024` / `Mar 12th 2024`. Kind `date`.
+3. Every other token that is critical (contains a digit, or is an email or URL), with trailing `.,;:!?)]}"'` and leading `([{"'` stripped (a decimal point is kept). Kind from `values.kind`: `date` (e.g. `03/12/2024`), `number`, `email`, `url`, else `id`. List markers (`1.`, `-` at line start) are optional tokens and are ignored. Plain words and names are not claims.
+
+Checking: quotes use `check_quote` and are supported only when `verbatim`. Other claims are supported by an exact `find` hit, or (dates, numbers) an equivalent page value. An unsupported claim gets `nearest`: the best hit with score >= 0.6 (preferring hits of the same kind), or the location of a close/absent quote.
+
+`Claim`: `text`, `kind` (`quote, date, number, id, email, url`), `start`, `end` (offsets into the answer), `status` (`supported | unsupported`), `evidence` (Match), `nearest` (Match or None), `ok`, `to_dict()` (`claim, kind, status, start, end`, plus `evidence`/`nearest` as evidence dicts).
+
+`GroundReport`: `answer`, `claims`, `counts` (`supported, unsupported`), `score`, `unsupported`, `verdict` (`pass` if no unsupported claims, else `fix`; an answer with no claims passes), `passed()`, `cited()` (the answer with ` [p1:l4]` inserted after each supported claim; for quotes the citation lands inside the closing quote mark), `feedback()` (`""` when passing), `to_dict()` (verdict, score, counts, claims, cited), `to_agent()` (verdict, counts, issues, plus `feedback` when failing), `summary()`.
+
+```python
+g = doc.ground('Invoice INV-2024-0042 dated March 12, 2024 totals $3,570.00 and says '
+               '"please pay within 30 days". Contact billing@acme.example.')
+g.verdict    # 'fix'
+g.cited()    # 'Invoice INV-2024-0042 [p1:l2] dated March 12, 2024 [p1:l4] totals $3,570.00 and says
+             #  "please pay within 30 days" [p1:l20]. Contact billing@acme.example [p1:l20].'
+g.feedback() # "Unsupported: '$3,570.00' is not on the page (closest: '$3,750.00' at p1:l17). Fix these or say they are derived."
+```
+
+A sum, average or converted unit the agent computed is not on the page, so it comes back unsupported. Say it is derived, or drop it.
+
+### 2.8 `zoom` and `Zoom`
+
+Target, in priority: `line=` (that line's box), `query=` (best `find` hit, `min_score=0.5`, restricted to `page` if given; not found: `ValueError`), `page` + `bbox` (pixels), or `page` alone (whole page; with a single-page document `page` may be omitted, else `ValueError("give page=, line= or query=")`). The region is padded by `pad` pixels, clipped to the page, cropped and upscaled by `scale` (LANCZOS).
+
+`Zoom`: `image` (PIL crop), `page` (1-based), `bbox` (the padded region), `text` (evidence words whose centre is inside, line by line), `reread` (a fresh OCR of the region; only on OCR'd pages with a reader that can re-read (RapidOCR, Tesseract), only when a region was given, else None), `source`, `to_dict()` (`page, bbox, text, source`, `reread` when present), `png() -> bytes`.
+
+```python
+z = doc.zoom(line="p1:l19")
+z.to_dict()      # {'page': 1, 'bbox': [1099, 794, 1259, 860], 'text': '$3,750.00', 'source': 'pdf'}
+z.image.size     # (320, 132)
+```
+
+### 2.9 `detect` and `Detection`
+
+`doc.detect(labels, *, pages=None, threshold=0.2, detector=None)`: open-vocabulary object detection on page images (`"signature"`, `"stamp"`, `"logo"`, `"barcode"`, `"person"`...). Default detector: `openlens.detect.HFDetector()` = transformers `zero-shot-object-detection` pipeline with `google/owlv2-base-patch16-ensemble` (needs `[detect]`; weights download on first use; the pipeline is cached per model). Results below `threshold` are dropped; sorted by score, descending.
+
+`Detection`: `label`, `score`, `page` (1-based), `bbox`; `to_dict() -> {"label", "score", "page", "bbox"}`.
+
+Custom detector protocol: any callable `(image: PIL.Image, labels: Sequence[str], threshold: float) -> list[(label, score, (x0, y0, x1, y1))]`.
+
+```python
+def my_detector(image, labels, threshold):
+    return [("signature", 0.9, (100, 200, 400, 260))]          # wrap your own model or API here
+dets = doc.detect("signature", detector=my_detector)
+dets[0].to_dict()   # {'label': 'signature', 'score': 0.9, 'page': 1, 'bbox': [100, 200, 400, 260]}
+```
+
+### 2.10 `openlens.values`
+
+```python
+from openlens.values import parse_number, parse_dates, equivalent, kind
+```
+
+- `parse_number(s) -> Decimal | None`: one number with optional currency symbol (`$€£¥₹₩₽₺₪฿₫`) or 3-letter code before/after, sign, parentheses (negative), `%`, thousands separators (`,` `.` `'` thin/nbsp space) and decimal `.` or `,`. `"$1,250.00" -> 1250.00`, `"1.250,00" -> 1250.00`, `"(1,250)" -> -1250`, `"12%" -> 12`, `"EUR 1 250,50" -> 1250.50`. `None` for mixed separators (`"1,250,00"`), leading-zero integers (`"0042"`, an ID), dates, phone numbers, text.
+- `parse_dates(s) -> set[(y, m, d)]`: every reading. ISO `2024-03-12` (also `/` `.`); numeric `03/04/2024` gives both March 4 and April 3 (2-digit years: < 70 -> 20xx); `12 March 2024`, `12-Mar-24`, `12th Mar. 2024`; `March 12, 2024`, `Mar. 12 2024`. Month names and 3-letter abbreviations (plus `sept`). Years 1000-2999.
+- `equivalent(a, b) -> bool`: if `a` parses as a date, true when the date sets intersect; else if both parse as numbers, true when equal (`"1250" == "$1,250.00"`, `"12" == "12.00"`). Not equivalent: different digits, `"50%"` vs `"0.5"`, IDs, text.
+- `kind(s)`: `date`, `number`, `email`, `url`, `id` (has a digit), else `text`.
+
+---
+
+## 3. Transcription check (`verify`, `Doc.check`, `Report`)
+
+Checks every word of a full transcription (e.g. a VLM's markdown) against the page.
+
+### 3.1 Entry points
 
 ```python
 openlens.verify(
     source,                       # str | Path | bytes | PIL.Image | list[PIL.Image] | None
     text,                         # str (whole document) | Sequence[str] (one per page)
     *,
-    reader="auto",                # "auto" | "pdf" | "tesseract" | "doctr" | "hf:<model_id>" | Reader instance
-    witnesses=None,               # Sequence of witness items, see section 7
+    reader="auto",                # spec string or Reader instance (section 7)
+    witnesses=None,               # section 8
     reference=None,               # str | Sequence[str]: trusted text instead of reading the source
-    strict=False,                 # critical mismatches become "unsupported" instead of "rewritten"
-    lang="eng",                   # Tesseract language(s), e.g. "eng+deu". Only used by auto and tesseract.
-    pages=None,                   # Sequence[int], 0-based page indices to load
+    strict=False,                 # changed critical tokens become "unsupported" instead of "rewritten"
+    lang="eng",
+    pages=None,                   # 0-based page indices to load (unlike Doc methods)
     markup=True,                  # strip markdown/HTML from `text` before comparing
-    rewrite_threshold=0.5,        # min char similarity (0..1) to pair a changed word with a page word
-    dpi=200,                      # PDF render resolution (affects OCR and overlays)
-    recheck=True,                 # re-read regions of unsupported tokens (only readers with can_reread)
+    rewrite_threshold=0.5,        # min char similarity to pair a changed word with a page word
+    dpi=200,
+    recheck=True,                 # re-read regions of unsupported tokens (readers with can_reread)
 ) -> Report
+
+openlens.verify_text(text, reference, *, strict=False, markup=True) -> Report   # no images, no OCR
+doc.check(text, *, pages=None, witnesses=None, strict=False, markup=True, rewrite_threshold=0.5, recheck=True)
 ```
 
-- `source`: a PDF or image path, raw bytes (PDFs are detected by the `%PDF-` header), a PIL image, or a list of PIL images (one per page). Multi-frame TIFFs become several pages. Pass `None` only together with `reference`, otherwise it raises `ValueError("give a source document or reference text")`.
-- `text` as a list: one string per loaded page, in order. The length must equal the number of pages (after `pages=` filtering, or `len(reference)` when `reference` is a list), otherwise it raises `ValueError`. Page-by-page alignment is faster and more exact than one string. Internally the pages are joined with `"\n\n"` into `Report.text`, and all offsets index that joined string.
-- `pages`: 0-based indices. `Page.index` and `Span.page` keep the original document index, so with `pages=[2]` spans report `page == 2`.
-- `reference`: when given, the reader is skipped. Reference words have no boxes and conf 1.0. If `source` is also given, its images are still loaded (for `report.pages`), but without boxes there is no layout matching and overlays draw no boxes.
-- `rewrite_threshold`: lower it to pair more loosely related words as `rewritten`; raise it to label more of them `unsupported`. Normalized Levenshtein similarity is used, with a 0.6 floor for prefix abbreviations and for same-shaped numbers.
-- `recheck`: only readers with `can_reread = True` take part, which today means `TesseractReader`, used directly (`reader="tesseract"`) or as the `auto` reader's fallback for pages without a text layer. At most 60 re-reads per page.
+- `doc.check` reuses the open document's page index (no re-read), with 1-based `pages`.
+- `text` as a list: one string per (selected) page, else `ValueError`. Pages are joined with `"\n\n"` into `Report.text`; offsets index the joined string. Per-page is faster and more exact.
+- `source=None` without `reference`: `ValueError("give a source document or reference text")`.
+- `reference`: reader skipped; reference words have no boxes and conf 1.0; `Report.reader == "reference"`.
+- `recheck`: readers with `can_reread` (RapidOCR, Tesseract, `auto` on OCR'd pages) re-read up to 60 unsupported-token regions per page, upscaled.
 
-### 3.2 `verify_text`
+### 3.2 Labels
 
-```python
-openlens.verify_text(text: str, reference: str, *, strict=False, markup=True) -> Report
-```
+Markup is blanked out first (unless `markup=False`); punctuation-only tokens are skipped. Each word gets one label:
 
-This compares model output with a trusted reference text, with no images and no OCR. It is equivalent to `verify(None, text, reference=reference, strict=strict, markup=markup)`. It needs only the core install. For per-page lists, `rewrite_threshold` or witnesses, call `verify(None, text, reference=...)` directly.
+| Label | Meaning | Faithful |
+|---|---|---|
+| `confirmed` | Identical to the page word (unicode compatibility forms and quote/dash styles folded). | yes |
+| `normalized` | Same up to case, edge punctuation, spacing (`can not`/`cannot`), unicode form, or an OCR look-alike (0/O, 1/l/I, rn/m, cl/d...) when the reader was unsure (conf < 0.93; < 0.6 for critical tokens). Critical tokens: identical alphanumerics (`$3,750.00` = `3750.00`). | yes |
+| `rewritten` | The page has a word there, but the model wrote something else: autocorrected typo, changed number, expanded abbreviation. | no |
+| `unsupported` | No evidence on the page. Likely invented. | no |
+| `omitted` | One span per run of page words (on one line) missing from the output; `text` is the page text. | no |
 
-### 3.3 `Report`
+Critical tokens contain a digit, or are an email or URL. They are never accepted on similarity: differing alphanumerics give `rewritten` with reason `critical_mismatch` (or `unsupported` with `strict=True`). Exception: an OCR reader with conf < 0.6 that read a look-alike letter inside the token (page `l250` / `INV-2O24`) gives `normalized` with reason `ocr_confusable`; never when both sides are purely numeric, never with the PDF text layer.
 
-A dataclass with these fields: `text: str` (the model output; per-page input is joined with `"\n\n"`), `spans: list[Span]`, `pages: list[Page]`, `reader: str` (for example `"auto"`, `"pdf"`, `"tesseract"`, `"hf:<model_id>"`, `"reference"`, or a custom `Reader.name`), `witnesses: list[str]` (witness names), and `timings: dict[str, float]` (seconds, keys `load`, `read`, `align`, `recheck`, `witnesses`, `total`, each present only if that stage ran).
+Alignment is layout-aware: exact-run anchors, moved blocks of 3+ tokens (columns, sidebars), table/form cells matched by position when the reader gives boxes, and DP over remaining gaps with 1:1, 1:2 and 2:1 pairings. Words hyphenated across lines are joined. List markers such as `1.` at line start are optional.
 
-`spans` order: when `text` is one string, all output spans come first in text order, then all `omitted` spans in page order. When `text` is a list, each page contributes its output spans followed by its omitted spans.
+### 3.3 Reason values (`Span.reason`)
+
+| reason | Set when |
+|---|---|
+| `""` | Default. |
+| `critical_mismatch` | A critical token differs from the page. Witnesses never rescue these. |
+| `substituted` | `unsupported`, but unmatched page words sit in the same gap; `evidence` holds them. |
+| `no_evidence` | `unsupported` with nothing on the page in that gap; `evidence` is null; `bbox`/`page` from the nearest matched neighbour. |
+| `spacing` | `normalized` where the token split differs (1:2 or 2:1). |
+| `ocr_confusable` | `normalized` because of an OCR look-alike with an unsure reader. |
+| `low_reader_confidence` | `rewritten`, but reader conf for the evidence was < 0.5. |
+| `recheck` | Was `unsupported`; a targeted re-read found it, so now `confirmed`/`normalized`. `bbox` is the re-read region. |
+| `consensus_rescue` | Was `rewritten`/`unsupported` with an unsure reader; >= 2/3 of 2+ witnesses agree with the model; now `normalized`. |
+| `witnesses_disagree` | Appended (comma-separated, e.g. `spacing,witnesses_disagree`) to a `normalized` token when 2+ witnesses were used and < 1/3 agree. Label unchanged. |
+
+### 3.4 `Report`
+
+Dataclass fields: `text` (the model output), `spans`, `pages`, `reader` (e.g. `pdf`, `rapidocr`, `pdf+rapidocr` for mixed documents via `doc.check`, `auto` via `verify` on images, `reference`, `hf:<id>`, or a custom `Reader.name`), `witnesses` (names), `timings` (seconds; keys `load`, `read`, `align`, `recheck`, `witnesses`, `total`, each only if that stage ran; `doc.check` has no `load`/`read`).
+
+`spans` order: with one string, all output spans in text order then all `omitted` spans; with a list, per page its output spans then its omitted spans.
 
 | Member | Returns | Notes |
 |---|---|---|
-| `score` | float 0..1 | `1 - sum(penalty) / n_output_spans`, clamped at 0. Penalties: confirmed/normalized 0; unsupported 1; critical rewritten 1; non-critical rewritten `0.25 + 0.75 * reader_conf`. Omissions do not affect the score. The score is 1.0 when there are no output spans. |
-| `coverage` | float 0..1 | `(confirmed + normalized + rewritten) / (that + omitted words)`. Measures how much of the page reached the output. |
-| `counts` | `dict[str, int]` | Keys are all five labels. Output labels count tokens; `omitted` counts page words, not spans. |
-| `issues` | `list[Span]` | All non-faithful spans (rewritten, unsupported, omitted). Sorted critical first, then unsupported, rewritten, omitted. |
-| `unsupported`, `rewritten`, `omitted` | `list[Span]` | Spans with that label. |
-| `output_spans` | `list[Span]` | All spans except `omitted`. |
-| `page_scores()` | `dict[int, float]` | Score per page index, computed over output spans. Spans with `page=None` use key `-1`. This is a method, not a property. |
-| `passed(min_score=0.95, allow_critical=False)` | bool | False if any critical output span is rewritten or unsupported (unless `allow_critical=True`), else `score >= min_score`. Critical *omissions* do not fail it. |
-| `to_dict()` | dict | See section 4. |
-| `to_json(path=None, indent=2)` | str | JSON string (UTF-8, `ensure_ascii=False`). Also writes it to `path` if one is given. |
-| `to_html(path=None, max_image_width=1400)` | str | Self-contained HTML page (model text on the left, page images with boxes on the right, filters per label). Also writes it to `path` if one is given. |
-| `overlay(page=0, issues_only=False)` | PIL.Image | The page image with a coloured box per span. `page` is the page index. Raises `ValueError` if that page has no image (for example `verify_text`). |
-| `save_overlays(directory, issues_only=False)` | `list[Path]` | Writes `page-001.png`, ... (1-based names) for pages with images. Creates the directory. |
-| `summary()` / `str(report)` | str | Human-readable summary: score line, counts, up to 10 issues (`!` marks critical). |
+| `score` | float | `1 - sum(penalty)/n_output_spans`, clamped at 0; 1.0 with no output spans. Penalties: confirmed/normalized 0; unsupported 1; critical rewritten 1; other rewritten `0.25 + 0.75 * reader_conf`. Omissions do not count. |
+| `coverage` | float | `(confirmed + normalized + rewritten) / (that + omitted words)`. |
+| `counts` | dict | All five labels; `omitted` counts page words, not spans. |
+| `issues` | `list[Span]` | Non-faithful spans, most serious first: critical unsupported/rewritten, then other unsupported, other rewritten; omitted spans last (critical omissions first among them). |
+| `unsupported`, `rewritten`, `omitted`, `output_spans` | `list[Span]` | |
+| `page_scores()` | `dict[int, float]` | Method. Keys are 0-based page indices (`-1` for spans without a page). |
+| `passed(min_score=0.95, allow_critical=False)` | bool | False if any critical span is not faithful (rewritten, unsupported, or a dropped critical page run), unless `allow_critical`; else `score >= min_score`. |
+| `verdict(min_score=0.95)` | str | `pass` if `passed(min_score)`; else `reject` if `score < 0.5`; else `fix`. |
+| `fixes(drop_unsupported=True)` | `list[dict]` | Character edits on `text`: `{"op": "replace", "start", "end", "text", "was"}` for rewritten words (adjacent replacements with the same evidence merged) and `{"op": "delete", "start", "end", "was"}` for unsupported runs (merged across whitespace). Omissions cannot be placed by offset. |
+| `corrected_text(drop_unsupported=True)` | str | `text` with `fixes()` applied; one adjacent space is removed with each deletion; markup kept. |
+| `feedback(max_items=8)` | str | `""` if verdict (at 0.95) is pass; else `"Not faithful to the page: wrote '$3,570.00' but the page says '$3,750.00' (p1); 'Thank' is not on the page (p1); left out '...' (p1); and N more."` |
+| `to_agent(max_issues=25, min_score=0.95)` | dict | Section 4.5. |
+| `to_dict()` | dict | Section 4.6. |
+| `to_json(path=None, indent=2)` | str | JSON of `to_dict()`; writes `path` if given. |
+| `to_html(path=None, max_image_width=1400)` | str | Self-contained HTML (text left, page images with boxes right, label filters). |
+| `overlay(page=0, issues_only=False)` | PIL.Image | `page` is the 0-based index. `ValueError` if no image. |
+| `save_overlays(directory, issues_only=False)` | `list[Path]` | `page-001.png`... (1-based names). |
+| `summary()` / `str()` | str | Score line, counts, up to 10 issues (`!` = critical). |
 
 Overlay colours: confirmed `#16A34A`, normalized `#65A30D`, rewritten `#F59E0B`, unsupported `#E11D48`, omitted `#6366F1`.
 
-### 3.4 `Label`
+`to_agent()["critical"]` counts changed or invented critical tokens in the output (same as `critical issues N` in `summary()`); dropped critical page text shows up in `issues` as `omitted` with `critical: true`.
 
-`class Label(str, Enum)` has the members `CONFIRMED="confirmed"`, `NORMALIZED="normalized"`, `REWRITTEN="rewritten"`, `UNSUPPORTED="unsupported"` and `OMITTED="omitted"`. Compare with `span.label is Label.REWRITTEN` or `span.label.value == "rewritten"`. `openlens.types.FAITHFUL == {CONFIRMED, NORMALIZED}`.
+### 3.5 `Label`, `Span`, `Word`
 
-### 3.5 `Span`
+`class Label(str, Enum)`: `CONFIRMED="confirmed"`, `NORMALIZED`, `REWRITTEN`, `UNSUPPORTED`, `OMITTED`. Compare with `span.label is Label.REWRITTEN`. `openlens.types.FAITHFUL == {CONFIRMED, NORMALIZED}`.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `label` | Label | The verdict. |
-| `text` | str | The model's token. For `omitted`, the dropped page text. |
-| `start`, `end` | int or None | Character offsets into `Report.text` (`report.text[start:end] == text`). `None` for `omitted`. |
-| `evidence` | str or None | The page text this span was compared with. For `substituted` it is the unmatched page words in the gap; for `no_evidence` it is `None`. |
-| `page` | int or None | Page index (0-based, original document index). |
-| `bbox` | (x0, y0, x1, y1) or None | Box in page-image pixels (PDF pages are rendered at `dpi`). `None` when the reader gives no boxes (reference, HF readers). |
-| `similarity` | float | Character similarity of the normalized model text and the evidence, 0..1. 0 for unsupported and omitted. |
-| `critical` | bool | Number, date, amount, ID, email or URL (model or page side). For `omitted`, true if any dropped word is critical. |
-| `reader_conf` | float | Confidence of the reader for the evidence (PDF text layer 1.0, Tesseract word conf/100, HF reader 0.85 by default, reference 1.0). |
-| `support` | float or None | Share of witnesses that agree with this token. `None` without witnesses, and always `None` for omitted spans. |
-| `reason` | str | See the reason table in section 2. |
+`Span` (dataclass):
 
-### 3.6 `Word` (for custom readers)
+| Field | Meaning |
+|---|---|
+| `label` | The verdict. |
+| `text` | The model token; for `omitted`, the dropped page text. |
+| `start`, `end` | Offsets into `Report.text` (`report.text[start:end] == text`); `None` for omitted. |
+| `evidence` | Page text compared against; for `substituted` the unmatched gap words; `None` for `no_evidence`. |
+| `page` | 0-based index (Python attribute). `to_dict()` writes it 1-based. |
+| `bbox` | Page-pixel box; `None` without reader boxes (reference, HF readers). |
+| `similarity` | Char similarity model vs evidence, 0..1 (0 for unsupported/omitted). |
+| `critical` | Number, date, amount, ID, email or URL; for omitted, any dropped word critical. |
+| `reader_conf` | PDF 1.0; RapidOCR/Tesseract word conf (0..1); HF reader 0.85; reference 1.0. |
+| `support` | Share of witnesses agreeing; `None` without witnesses and for omitted. |
+| `reason` | Section 3.3. |
 
-`Word(text: str, bbox=None, conf=1.0, page=0, line=0, source="")`. `bbox` is `(x0, y0, x1, y1)` in page-image pixels. `conf` is in 0..1. `line` is an id that is unique per line within a page; it is used to join words hyphenated across lines and to group omitted runs.
+`Word(text, bbox=None, conf=1.0, page=0, line=0, source="")`: a page word from a reader. `bbox` in page pixels, `conf` 0..1, `line` an id unique per line within the page (groups lines, joins hyphenation, groups omissions).
 
 ---
 
-## 4. JSON schema (`Report.to_dict()` / `to_json()` / CLI `--json`)
+## 4. JSON shapes (real outputs for the invoice above)
 
-Output of `openlens.verify("invoice.pdf", vlm_text).to_json()` for the example invoice (most spans removed; bbox values shortened):
+### 4.1 `FieldsReport.to_agent()` (also `check_fields` tool, `openlens fields`)
 
 ```json
-{
-  "score": 0.7273,
-  "coverage": 0.6429,
-  "counts": {"confirmed": 8, "normalized": 0, "rewritten": 1, "unsupported": 2, "omitted": 5},
-  "page_scores": {"0": 0.7273},
-  "reader": "auto",
-  "witnesses": [],
-  "timings_ms": {"load": 12.4, "read": 0.03, "align": 2.29, "recheck": 0.0, "total": 15.1},
-  "spans": [
-    {
-      "label": "rewritten",
-      "text": "$3,570.00",
-      "start": 53,
-      "end": 62,
-      "evidence": "$3,750.00",
-      "page": 0,
-      "bbox": [357.4999, 286.3889, 505.7666, 332.1889],
-      "similarity": 0.7778,
-      "critical": true,
-      "reader_conf": 1.0,
-      "support": null,
-      "reason": "critical_mismatch"
-    },
-    {
-      "label": "omitted",
-      "text": "Please pay within 30 days.",
-      "start": null,
-      "end": null,
-      "evidence": "Please pay within 30 days.",
-      "page": 0,
-      "bbox": [200.0, 347.5, 594.6332, 393.3],
-      "similarity": 0.0,
-      "critical": true,
-      "reader_conf": 1.0,
-      "support": null,
-      "reason": ""
-    }
-  ]
-}
+{"verdict": "fix", "counts": {"found": 4, "mismatch": 1, "missing": 1},
+ "issues": [
+  {"key": "total", "value": "$3,570.00", "status": "mismatch", "match": "fuzzy", "page_value": "$3,750.00",
+   "page": 1, "line": "p1:l19", "bbox": [1111, 806, 1247, 848], "note": "next to the 'Total' label"},
+  {"key": "po", "value": "PO-7781", "status": "missing"}]}
 ```
 
-The JSON also has a top-level `"text"` key holding the full model output, so `start`/`end` offsets can be resolved without keeping the input around.
+### 4.2 `FieldsReport.to_dict()` (also `detail: true` / `--detail`; fields abridged)
 
-- Top-level keys: `score`, `coverage` (rounded to 4 places), `counts`, `page_scores` (page index as a **string** key), `reader`, `witnesses`, `timings_ms` (milliseconds), `spans`.
-- Span keys (always all present): `label`, `text`, `start`, `end`, `evidence`, `page`, `bbox` (a list of 4 floats or null), `similarity`, `critical`, `reader_conf`, `support`, `reason`. Floats are rounded to 4 places, except `bbox`.
-- The model text itself is **not** in the JSON. Keep the original text to resolve `start`/`end`. For per-page input, offsets index `"\n\n".join(pages)`.
+```json
+{"verdict": "fix", "score": 0.6667, "counts": {"found": 4, "mismatch": 1, "missing": 1},
+ "fields": [
+  {"key": "invoice_number", "value": "INV-2024-0042", "status": "found", "match": "exact", "page_value": "INV-2024-0042",
+   "page": 1, "line": "p1:l2", "bbox": [334, 228, 541, 270]},
+  {"key": "date", "value": "2024-03-12", "status": "found", "match": "equivalent", "page_value": "12 March 2024",
+   "page": 1, "line": "p1:l4", "bbox": [556, 328, 759, 370]},
+  {"key": "lines.0.amount", "value": "450", "status": "found", "match": "equivalent", "page_value": "$450.00",
+   "page": 1, "line": "p1:l12", "bbox": [1111, 584, 1222, 626]}]}
+```
+
+### 4.3 `QuotesReport.to_agent()`
+
+```json
+{"verdict": "fix", "counts": {"verbatim": 1, "close": 1, "absent": 1},
+ "issues": [
+  {"quote": "Please pay within 60 days", "status": "close", "score": 0.96, "page": 1, "line": "p1:l20",
+   "bbox": [200, 912, 562, 954], "page_text": "Please pay within 30 days.", "diff": [{"quote": "60", "page": "30"}]},
+  {"quote": "Thank you for your business", "status": "absent", "score": 0.0}]}
+```
+
+### 4.4 `GroundReport.to_agent()` (the `check_answer` tool adds `"cited"`)
+
+```json
+{"verdict": "fix", "counts": {"supported": 4, "unsupported": 1},
+ "issues": [
+  {"claim": "$3,570.00", "kind": "number", "status": "unsupported", "start": 50, "end": 59,
+   "nearest": {"page": 1, "line": "p1:l17", "bbox": [1111, 745, 1247, 787], "text": "$3,750.00"}}],
+ "feedback": "Unsupported: '$3,570.00' is not on the page (closest: '$3,750.00' at p1:l17). Fix these or say they are derived."}
+```
+
+### 4.5 `Report.to_agent(max_issues=4)`
+
+For `doc.check(vlm)` where the VLM wrote `**Total due:** $3,570.00` and added `Thank you for your business!`:
+
+```json
+{"verdict": "fix", "score": 0.7857, "coverage": 0.5897,
+ "counts": {"confirmed": 22, "normalized": 0, "rewritten": 1, "unsupported": 5, "omitted": 16},
+ "critical": 4,
+ "issues": [
+  {"label": "rewritten", "text": "$3,570.00", "page_text": "$3,750.00", "page": 1, "bbox": [1111, 806, 1247, 848],
+   "start": 182, "end": 191, "critical": true, "fix": {"op": "replace", "start": 182, "end": 191, "text": "$3,750.00"}},
+  {"label": "unsupported", "text": "Thank", "page_text": "Please pay within 30 days. Contact billing@acme.example.",
+   "page": 1, "bbox": [200, 912, 1000, 954], "start": 193, "end": 198, "fix": {"op": "delete", "start": 193, "end": 221}},
+  {"label": "unsupported", "text": "you", "page_text": "Please pay within 30 days. Contact billing@acme.example.",
+   "page": 1, "bbox": [200, 912, 1000, 954], "start": 199, "end": 202}],
+ "more_issues": 7,
+ "feedback": "Not faithful to the page: wrote '$3,570.00' but the page says '$3,750.00' (p1); 'Thank' is not on the page (p1); ... and 3 more."}
+```
+
+(One issue removed and feedback shortened here.) Issue keys: `label, text`, `page_text` (evidence; not for omitted), `page` (1-based), `bbox`, `start`/`end` (not for omitted), `critical` (only when true), `fix` (only on the first span of a merged fix; a merged delete covers the following words). `more_issues` appears when issues were cut. `feedback` appears unless the verdict at 0.95 is pass. The `check_transcription` tool and `openlens check` (JSON, non-pass) add `corrected_text`.
+
+### 4.6 `Report.to_dict()` (abridged spans)
+
+```json
+{"score": 0.7857, "coverage": 0.5897,
+ "counts": {"confirmed": 22, "normalized": 0, "rewritten": 1, "unsupported": 5, "omitted": 16},
+ "verdict": "fix", "page_scores": {"1": 0.7857}, "reader": "pdf", "witnesses": [],
+ "timings_ms": {"align": 1.4, "recheck": 0.0, "total": 1.41},
+ "spans": [
+  {"label": "confirmed", "text": "ACME", "start": 2, "end": 6, "evidence": "ACME", "page": 1, "bbox": [200, 167, 288, 209],
+   "similarity": 1.0, "critical": false, "reader_conf": 1.0, "support": null, "reason": ""},
+  {"label": "rewritten", "text": "$3,570.00", "start": 182, "end": 191, "evidence": "$3,750.00", "page": 1,
+   "bbox": [1111, 806, 1247, 848], "similarity": 0.7778, "critical": true, "reader_conf": 1.0, "support": null,
+   "reason": "critical_mismatch"}],
+ "text": "# ACME Corporation\n\nINVOICE INV-2024-0042\n\n..."}
+```
+
+`page_scores` keys are 1-based strings; span `page` is 1-based; `bbox` ints; floats rounded to 4 places; `verdict` uses `min_score=0.95`; `text` is the full model output so offsets can be resolved.
+
+### 4.7 `Reading.to_dict()` (`doc.read(max_chars=60)`; `read_document` with `boxes: true`; `openlens read --boxes`)
+
+```json
+{"pages": [{"page": 1, "source": "pdf", "width": 1653, "height": 2339, "lines": [
+  {"line": "p1:l1", "text": "ACME Corporation", "bbox": [200, 167, 456, 209]},
+  {"line": "p1:l2", "text": "INVOICE INV-2024-0042", "bbox": [200, 228, 541, 270]},
+  {"line": "p1:l3", "text": "Invoice date:", "bbox": [200, 328, 373, 370]}]}],
+ "truncated": true}
+```
 
 ---
 
-## 5. CLI
+## 5. Tools for LLM APIs and MCP
 
-The package installs the `openlens` console script (`openlens.cli:main`). `openlens --version` prints the version.
+### 5.1 `openlens.tools`
 
-### 5.1 `openlens verify FILE --text TEXT [options]`
+```python
+from openlens import tools
+tools.TOOLS            # list of {"name", "description", "input_schema"} (all 8)
+tools.available()      # TOOLS minus detect_objects unless transformers and torch import
+tools.anthropic(names=None)   # Anthropic Messages API format (copies of available())
+tools.openai(names=None)      # [{"type": "function", "function": {"name", "description", "parameters"}}]
+tools.call(name, args) -> dict
+```
 
-| Flag | Default | Meaning |
+`call` never raises. Errors come back as `{"error": {"type", "message"}}`:
+- unknown tool: `{"type": "UnknownTool", "message": "no tool 'x'; have [...]"}`;
+- missing required argument: `{"type": "InvalidArguments", "message": "missing query"}`;
+- any exception: its class name and message, e.g. `{"type": "FileNotFoundError", "message": "no such file: missing.pdf"}`, `{"type": "ValueError", "message": "no page 3; document has pages [1]"}`.
+
+Every tool opens the file with `openlens.open(file, reader=reader or "auto")`, so the cache (2.1) applies across calls. Common arguments: `file` (required, path), `pages` (1-based int array), `reader` (`auto | pdf | ocr | rapidocr | tesseract`, also `doctr`, `hf:<id>`), `detail` (bool, default false: return every item instead of only problems).
+
+| Tool | Arguments (required in bold) | Result |
 |---|---|---|
-| `FILE` | required | PDF or image. |
-| `--text`, `-t` | required | Model output: a file path, `-` for stdin, or the literal text if no such file exists. Always treated as a single string (no per-page mode in the CLI). |
-| `--reader`, `-r` | `auto` | `auto`, `pdf`, `tesseract`, `doctr` or `hf:<model_id>`. |
-| `--witness`, `-w` | none | Repeatable. A transcript file path, or `hf:<model_id>`, or an HF preset name. Any other string that is not an existing file is used as the transcript text itself. |
-| `--reference` | none | Trusted reference text (a file, `-`, or literal text). Skips the reader. |
-| `--lang` | `eng` | OCR language(s), e.g. `eng+deu`. |
-| `--pages` | all | 1-based, comma-separated list, e.g. `1,2,5`. |
-| `--strict` | off | Critical mismatches become unsupported. |
-| `--no-markup` | off | Do not strip markdown/HTML from the model output. |
-| `--report PATH` | none | Write the HTML report. |
-| `--json PATH` | none | Write the JSON report. `-` prints JSON to stdout instead of the summary (see the caveat below). |
-| `--overlay DIR` | none | Write `page-NNN.png` overlays. |
-| `--issues-only` | off | Overlays show only issues. |
-| `--min-score X` | none | Enable the gate: exit 1 unless `report.passed(X, allow_critical)`. |
-| `--allow-critical` | off | With `--min-score`, do not fail on critical issues alone. Has no effect without `--min-score`. |
-| `--quiet`, `-q` | off | Do not print the summary. |
+| `read_document` | **file**, pages, max_chars (default 20000), boxes (default false), reader | `{"text", "truncated"}` (text is `str(Reading)` with `[p1:l4]` ids); with `boxes`: `Reading.to_dict()` |
+| `find_text` | **file**, **query**, k (5), pages, reader | `{"matches": [Match.to_dict()...]}` (min_score 0.6) |
+| `check_fields` | **file**, **fields** (object, nested ok), pages, detail, reader | `FieldsReport.to_agent()` or `.to_dict()` |
+| `check_quotes` | **file**, **quotes** (string array; a single string also accepted), pages, detail, reader | `QuotesReport.to_agent()` or `.to_dict()` |
+| `check_answer` | **file**, **answer**, pages, detail, reader | `GroundReport.to_agent()` + `"cited"`, or `.to_dict()` (includes `cited`) |
+| `check_transcription` | **file**, **text**, pages, strict, max_issues (25), reader | `Report.to_agent(max_issues)` + `"corrected_text"` when verdict != pass |
+| `search_documents` | **paths** (files, folders, globs), **query**, k (20), min_score (0.75), reader | `SearchResult.to_dict()` (see 5.3) |
+| `diff_documents` | **old**, **new**, reader | `DiffReport.to_dict()` (see 5.3) |
+| `zoom` | **file**, line, query, page, bbox (4 numbers), scale (2), reader | `Zoom.to_dict()` + `"image_png_base64"` |
+| `detect_objects` | **file**, **labels** (string array), pages, threshold (0.2) | `{"detections": [Detection.to_dict()...]}` (default reader; no `reader` arg) |
 
-Exit codes:
-- `0`: the gate passed, or no `--min-score` was given.
-- `1`: the gate failed.
-- `2`: error (missing file, missing extra, bad `--witness`). Message on stderr.
-- `2`: argument error (argparse).
+```python
+tools.call("check_answer", {"file": "invoice.pdf", "answer": "Total is $3,750.00."})
+# {'verdict': 'pass', 'counts': {'supported': 1, 'unsupported': 0}, 'issues': [], 'cited': 'Total is $3,750.00 [p1:l17].'}
+```
 
+A complete Claude tool loop (image blocks for zoom, `is_error` from the error contract, all tool results in one user message) is in `examples/claude_agent.py`.
+
+### 5.2 MCP server
 
 ```bash
-openlens verify invoice.pdf --text vlm_output.md
-openlens verify scan.png -t vlm_output.md -r tesseract --lang eng --report out.html --overlay overlays/ --issues-only
-openlens verify invoice.pdf -t vlm_output.md --json report.json --min-score 0.95 -q || echo "gate failed"
-cat vlm_output.md | openlens verify invoice.pdf --text - --strict
-openlens verify invoice.pdf -t vlm_output.md -w other_model.txt -w got-ocr2      # HF witness needs [hf]
+pip install "openlens[mcp]"        # or [agent]
+openlens mcp                       # stdio server
+claude mcp add openlens -- openlens mcp      # Claude Code
 ```
 
-### 5.2 `openlens transcribe FILE [options]` (needs `[hf]`)
+Other clients:
 
-This transcribes every page of a document with a Hugging Face model. Pages are joined with a blank line.
+```json
+{"mcpServers": {"openlens": {"command": "openlens", "args": ["mcp"]}}}
+```
+
+- Same tools, descriptions and behaviour as `openlens.tools` (built with FastMCP on mcp 1.x, `MCPServer` on mcp >= 2). Server instructions describe the read -> answer -> check workflow.
+- `zoom` returns two content items: a PNG image and the JSON (`Zoom.to_dict()`) as text.
+- Tool errors are raised so the client receives `isError: true` with text `"<Type>: <message>"`.
+- `detect_objects` is registered only when transformers and torch are importable.
+- Documents stay open in the server process (the `openlens.open` cache: 8 docs, keyed by path, mtime and size), so later questions about the same file cost only the search. A scanned page is OCR'd once.
+
+---
+
+### 5.3 Many documents, versions, and coding-agent setup
+
+**search** (grep for PDFs and images):
+
+```python
+openlens.search(paths, query, *, k=20, per_file=5, min_score=0.75, reader="auto", pages=None, max_files=500) -> SearchResult
+```
+
+`paths`: a file, folder (walked recursively, hidden folders skipped), glob, or a list of them; only .pdf .png .jpg .jpeg .tif .tiff .webp .bmp .gif are searched. Each file is opened with `openlens.open` (cached) and searched with `Doc.find`. Files that fail to open land in `errors` (`{file, type, message}`); the search goes on. `reader="pdf"` skips OCR. `SearchResult`: `hits` (`Hit(file, match)`), `files`, `errors`, `to_dict()`, `summary()` (`file:p1:l20  score  text` lines). Every `Match.to_dict()` now includes `center` (`[x, y]`, the box centre: a click point on screenshots).
+
+```json
+{"query": "pay within 30 days", "files_searched": 3, "hits": [{"file": "docs/a.pdf", "page": 1, "line": "p1:l20", "bbox": [302, 912, 562, 954], "text": "pay within 30 days.", "score": 1.0, "kind": "normalized", "center": [432, 933]}]}
+```
+
+**diff** (two versions of a document):
+
+```python
+openlens.diff(old, new, *, pages=None, reader="auto") -> DiffReport   # paths, bytes or open Docs
+```
+
+Lines are matched on `alnum_key` (case, punctuation, spacing ignored); a replaced run whose words are identical (only line breaks moved) is not a change. Ops: `changed` (with word edits `{"old","new"}`), `added`, `removed`. `critical` is true when the critical tokens (numbers, dates, amounts, IDs, emails, URLs) differ, or an added/removed line contains one. `DiffReport`: `same`, `counts` (`changed`, `added`, `removed`, `critical`), `changes`, `to_dict()` (critical changes first), `summary()`. CLI exit: 0 same, 1 different.
+
+```json
+{"old": "invoice.pdf", "new": "docs/v2.pdf", "same": false, "counts": {"changed": 2, "added": 1, "removed": 0, "critical": 3}, "changes": [{"op": "changed", "old": {"lines": ["p1:l17"], "text": "$3,750.00", "page": 1, "bbox": [1111, 745, 1247, 787]}, "new": {"lines": ["p1:l17"], "text": "$3,950.00", "page": 1, "bbox": [1111, 748, 1210, 778]}, "words": [{"old": "$3,750.00", "new": "$3,950.00"}], "critical": true}]}
+```
+
+**setup** (connect a coding agent):
+
+```bash
+openlens setup claude-code|codex|cursor|claude-desktop [--project] [--write]
+```
+
+Without `--write` it prints the plan and changes nothing. The server command is this Python: `<sys.executable> -m openlens mcp` (works in venvs).
+
+| agent | user scope | `--project` |
+|---|---|---|
+| `claude-code` | `claude mcp add --scope user openlens -- ...` (needs the `claude` CLI) + `~/.claude/skills/openlens/SKILL.md` | `./.mcp.json` + `./.claude/skills/openlens/SKILL.md` |
+| `codex` | append `[mcp_servers.openlens]` to `~/.codex/config.toml` + an openlens section in `~/.codex/AGENTS.md` | `./.codex/config.toml` + `./AGENTS.md` |
+| `cursor` | merge into `~/.cursor/mcp.json` | `./.cursor/mcp.json` |
+| `claude-desktop` | merge into the Claude desktop config (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS) | same |
+
+Existing JSON/TOML is merged, never replaced; an existing `openlens` entry is reported `already set` and left alone. Python: `openlens.setup_agents.plan(agent, project=False, home=None, cwd=None).run(write=False)` returns the steps (`kind`, `target`, `status`, `detail`).
+
+**CLI additions**: `openlens read` takes several files, folders or globs (`=== file` headers; JSON `{"documents": [...]}`) and `--jsonl` (one `{file, page, line, text, bbox}` per line). `--pages` accepts ranges: `1-3,5`. `python -m openlens ...` works like `openlens ...`.
+
+## 6. CLI
+
+Console script `openlens` (`openlens.cli:main`). `openlens --version`.
+
+Common flags on every document command (`read, find, fields, quotes, answer, check, verify, zoom, detect`):
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `FILE` | required | PDF or image. |
-| `--model`, `-m` | `got-ocr2` | Preset name or HF model id. |
-| `--device` | auto (`device_map="auto"`) | `cpu`, `cuda`, `mps`. |
-| `--max-new-tokens` | 4096 | Generation limit per page. |
-| `--out`, `-o` | stdout | Write the text to this file. |
+| `--reader`, `-r` | `auto` | `auto, pdf, ocr, rapidocr, tesseract, doctr, hf:<model>` |
+| `--lang` | `eng` | Tesseract language(s), e.g. `eng+deu`. |
+| `--pages` | all | 1-based comma list, e.g. `1,2,5`. |
+| `--json` / `--plain` | auto | Force JSON / human text. Default: JSON when stdout is not a TTY (piped), text on a terminal. Piped JSON is one compact line; `--json` on a terminal is indented. |
 
-Use it to produce a witness transcript: `openlens transcribe doc.pdf -m got-ocr2 -o got.txt`, then `openlens verify doc.pdf -t vlm.md -w got.txt`.
+Arguments given as "text or file" (`fields`, `quotes`, `answer`, `--text`, `--reference`) are read from the file if that path exists, from stdin if `-`, else used literally.
+
+| Command | Arguments | JSON output | Exit |
+|---|---|---|---|
+| `read FILE` | `--max-chars N`, `--boxes` | `{"text", "truncated"}`, or `Reading.to_dict()` with `--boxes` | 0 |
+| `find FILE QUERY` | `-k 5` | `{"matches": [...]}`; text: `score [line] text (number differs)` | 0 found, 1 none |
+| `fields FILE FIELDS` | `FIELDS`: JSON, JSON file or `-`; `--detail` | `to_agent()` / `to_dict()` | 0 pass, 1 fix |
+| `quotes FILE QUOTE...` | each quote text or file; `--detail` | `to_agent()` / `to_dict()` | 0 pass, 1 fix |
+| `answer FILE ANSWER` | text, file or `-`; `--detail` | `to_agent()` + `cited` / `to_dict()` | 0 pass, 1 fix |
+| `check FILE -t TEXT` (alias `verify`) | see below | `to_agent(max_issues, min_score)` + `corrected_text` unless pass; `--detail`: `to_dict()` | 0, or gated (below) |
+| `zoom FILE` | `--page N`, `--line p1:l4`, `--query/-q TEXT`, `--bbox x0,y0,x1,y1`, `--scale 2.0`, `--out/-o PATH` (default `zoom.png`) | `Zoom.to_dict()` + `"image": path` | 0 |
+| `detect FILE LABEL...` | `--threshold 0.2` (needs `[detect]`) | `{"detections": [...]}` | 0 found, 1 none |
+| `mcp` | | runs the MCP server on stdio | |
+| `tools` | `--openai` | prints tool schemas (Anthropic format by default), indented JSON | 0 |
+| `transcribe FILE` | `--model/-m got-ocr2`, `--device cpu|cuda|mps`, `--max-new-tokens 4096`, `--out/-o` | plain text, pages joined by a blank line (needs `[hf]`) | 0 |
+
+`check` / `verify` flags: `--text/-t/--transcript` (required), `--witness/-w` (repeatable: transcript file, `hf:<model>` or preset; anything else is an error), `--reference TEXT` (check against trusted text instead of reading FILE), `--strict`, `--no-markup`, `--report out.html`, `--overlay DIR`, `--issues-only`, `--corrected PATH` (write `corrected_text()`), `--min-score X`, `--gate`, `--allow-critical`, `--max-issues 25`, `--detail`, `--quiet/-q` (no summary in text mode). The verdict in JSON uses `--min-score` (default 0.95).
+
+Exit codes:
+- `0` pass; `1` needs fixing (fix/reject, or nothing found for `find`/`detect`); `2` error.
+- `check` exits 0 regardless of the result unless `--min-score` or `--gate` is given; then 1 unless `report.passed(min_score or 0.95, allow_critical)`.
+- Errors (missing file, missing extra, bad page, bad line id): exit 2, message on stderr: `{"error": {"type": "FileNotFoundError", "message": "no such file: missing.pdf"}}` in JSON mode, `openlens: error: FileNotFoundError: ...` in text mode. Argparse usage errors also exit 2. Invalid JSON for `fields` and a bad `--witness` are errors too (exit 2, `ValueError`).
+
+```bash
+openlens read invoice.pdf --pages 1 --max-chars 2000
+openlens find invoice.pdf "Total due"
+openlens fields invoice.pdf '{"total": "$3,570.00", "date": "2024-03-12"}'
+openlens quotes invoice.pdf "Please pay within 30 days"
+openlens answer invoice.pdf "The total is \$3,750.00, due within 30 days."
+openlens check invoice.pdf -t vlm.md --gate --corrected fixed.md
+openlens zoom invoice.pdf --line p1:l19 -o crop.png
+openlens tools --openai > tools.json
+```
 
 ---
 
-## 6. Readers (page evidence)
-
-`reader=` takes a spec string or a `Reader` instance.
+## 7. Readers (page evidence)
 
 | Spec | Class | Boxes | Confidence | Notes |
 |---|---|---|---|---|
-| `auto` | `AutoReader` | yes | 1.0 or OCR | Uses the PDF text layer when the page has 5 or more text-layer words, else Tesseract. Images always go to Tesseract. **Constructing it requires pytesseract, even for text-layer PDFs.** No re-read. |
-| `pdf` | `PdfTextReader` | yes | 1.0 | Uses the PDF text layer only. Exact and fast. Raises `ValueError` for non-PDF pages. A scanned PDF has an empty text layer, so every word would come out `unsupported`: use `tesseract` for those. |
-| `tesseract` | `TesseractReader(lang="eng", psm=3, config="")` | yes | word conf/100 | Supports targeted re-reads (`can_reread = True`). |
+| `auto` | `AutoReader(ocr=None, min_words=5, lang="eng")` | yes | 1.0 or OCR | Text layer if the page has >= `min_words` text-layer words, else `default_ocr()` (built lazily). Re-reads only on OCR'd pages. |
+| `pdf` | `PdfTextReader` | yes | 1.0 | Text layer only. A scanned PDF has none, so everything would be unsupported/missing. |
+| `ocr` | `default_ocr(lang)` | yes | OCR | RapidOCR if installed, else Tesseract, else `ImportError` with the install hint. |
+| `rapidocr` | `RapidOCRReader(params=None)` | yes (word boxes) | word conf | PP-OCR on ONNX Runtime; `params` passed to `rapidocr.RapidOCR` (engine shared per params). `can_reread`. |
+| `tesseract` | `TesseractReader(lang="eng", psm=3, config="")` | yes | conf/100 | `can_reread`. |
 | `doctr` | `DoctrReader(det_arch="fast_base", reco_arch="parseq")` | yes | model conf | Needs `[doctr]`. |
-| `hf:<model_id>` or `hf:<preset>` | `HFReader(model, conf=0.85, **HFTranscriber kwargs)` | **no** | `conf` (0.85) | Text only, so there is no layout matching, `bbox` is `None`, and overlays draw nothing. Slow without a GPU. |
+| `hf:<model_id>` / `hf:<preset>` | `HFReader(model, conf=0.85, **HFTranscriber kwargs)` | **no** | `conf` | Text only: no layout matching, `bbox` None, no zoom text, find/fields return no boxes. Slow without a GPU. |
 
-To pass options, construct the reader yourself:
+`openlens.readers.get_reader(spec, lang="eng")` resolves a spec; unknown specs raise `ValueError`. Pass instances for options:
 
 ```python
-from openlens.readers import TesseractReader, AutoReader
-r = openlens.verify("scan.png", text, reader=TesseractReader(lang="eng+deu", psm=6))
-r = openlens.verify("invoice.pdf", text, reader=AutoReader(min_words=20))
+from openlens.readers import AutoReader, TesseractReader
+doc = openlens.open("invoice.pdf", reader=AutoReader(min_words=20))   # instances bypass the open() cache
+doc2 = openlens.open("scan.png", reader=TesseractReader(lang="eng", psm=6))
 ```
 
-You can also import `from openlens.readers.hf import HFReader` and `from openlens.readers.doctr import DoctrReader`. `openlens.readers.get_reader(spec, lang="eng")` resolves a spec string.
+### 7.1 Custom reader
 
-### 6.1 Custom reader
-
-Subclass `openlens.readers.Reader`. Implement `read(page) -> list[Word]`. Optionally set `can_reread = True` and implement `read_region(page, bbox) -> str`, which re-reads a small `(x0, y0, x1, y1)` region more carefully and is used by `recheck`.
-
-`page` is an `openlens.types.Page` with these fields: `index` (0-based), `image` (PIL RGB, or `None` for reference-only runs), `width`, `height`, `source`. PDF pages also have `page.text_words` (the text-layer words).
+Subclass `openlens.readers.Reader`, set `name`, implement `read(page) -> list[Word]`. Optionally `can_reread = True` and `read_region(page, bbox) -> str` (used by `recheck` and `zoom`). `page` is an `openlens.types.Page`: `index` (0-based), `image` (PIL RGB, rendered on access), `width`, `height`, `source`, and for PDFs `text_words`.
 
 ```python
 import pytesseract
@@ -293,7 +684,7 @@ from openlens import Word
 from openlens.readers import Reader
 
 class MyOCR(Reader):
-    name = "my-ocr"                       # shows up as Report.reader
+    name = "my-ocr"                       # shows up as Reading source and Report.reader
 
     def read(self, page):
         d = pytesseract.image_to_data(page.image, output_type=pytesseract.Output.DICT)
@@ -303,220 +694,178 @@ class MyOCR(Reader):
                 continue
             x, y, w, h = d["left"][i], d["top"][i], d["width"][i], d["height"][i]
             words.append(Word(text=t, bbox=(x, y, x + w, y + h), conf=float(d["conf"][i]) / 100,
-                              page=page.index, line=d["block_num"][i] * 10000 + d["line_num"][i],
+                              page=page.index, line=d["block_num"][i] * 10000 + d["par_num"][i] * 100 + d["line_num"][i],
                               source=self.name))
         return words
 
-report = openlens.verify("scan.png", "INVOICE INV-2024-0042", reader=MyOCR())
-print(report.reader, report.counts)
+doc = openlens.open("scan.png", reader=MyOCR())
+print(doc.find("Total due")[0].line)
 ```
 
-Set `bbox` whenever you can, because boxes enable layout-aware matching and overlays. Set a realistic `conf`: it scales the penalty for non-critical rewrites and gates the OCR look-alike allowance (< 0.93, or < 0.6 for critical tokens) and witness rescue (< 0.6).
+Set `bbox` whenever possible (layout matching, zoom, overlays, label-aware field checks all need boxes). Set a realistic `conf`: it scales non-critical rewrite penalties and gates the OCR look-alike allowance (< 0.93, < 0.6 for critical) and witness rescue (< 0.6).
 
-### 6.2 Hugging Face presets (`openlens.readers.hf.PRESETS`)
+### 7.2 Hugging Face presets (`openlens.readers.hf.PRESETS`)
 
 | Preset | Model id | trust_remote_code |
 |---|---|---|
 | `got-ocr2` | `stepfun-ai/GOT-OCR-2.0-hf` | no |
-| `xiaomi-ocr` | `xiaomi-research/Xiaomi-OCR-0` | no |
+| `xiaomi-ocr` | `xiaomi-research/Xiaomi-OCR-0` (transformers >= 5.2) | no |
 | `nanonets-ocr2` | `nanonets/Nanonets-OCR2-3B` | no |
-| `chandra-ocr2` | `datalab-to/chandra-ocr-2` | no |
+| `chandra-ocr2` | `datalab-to/chandra-ocr-2` (transformers >= 5.2) | no |
 | `unlimited-ocr` | `baidu/Unlimited-OCR` | yes |
 | `deepseek-ocr2` | `deepseek-ai/DeepSeek-OCR-2` | yes |
 
-`got-ocr2` and `xiaomi-ocr` are small and fast (good witnesses); the rest are larger. Any model that runs in the transformers `image-text-to-text` pipeline also works as `hf:<model_id>`.
+`got-ocr2` and `xiaomi-ocr` are small and fast (good witnesses). Any model that loads with `AutoModelForImageTextToText` works as `hf:<model_id>`.
 
-`HFTranscriber(model, prompt=DEFAULT_PROMPT, device=None, max_new_tokens=4096, trust_remote_code=None, dtype="auto")` is a callable `image -> str`. It loads the model lazily on the first call. `model` is a preset or a model id; `trust_remote_code=None` means use the preset's value. The default prompt asks for an exact, uncorrected plain-text transcription. Use it directly as a configured witness: `witnesses=[HFTranscriber("got-ocr2", device="cuda")]`.
+`HFTranscriber(model, prompt=DEFAULT_PROMPT, device=None, max_new_tokens=4096, trust_remote_code=None, dtype="auto")` (`openlens.readers.hf`) is a callable `image -> str`, loading lazily on first call. The default prompt asks for an exact, uncorrected plain-text transcription. Reuse one instance; models load once per instance.
 
 ---
 
-## 7. Witnesses (cross-model checking)
-
-`witnesses=[...]` adds other readings of the same document. Each item can be:
+## 8. Witnesses (cross-model checking, `verify` / `doc.check` / `--witness`)
 
 | Item | Interpreted as |
 |---|---|
-| `str` starting with `hf:`, or a preset name | An HF model, wrapped in `HFTranscriber` and run on each page image. |
+| `str` starting with `hf:`, or a preset name | HF model (`HFTranscriber`) run on each page image. |
 | any other `str` | One transcript for the whole document. |
-| list/tuple of `str` | One transcript per loaded page. The length must equal the page count (else `ValueError`). |
-| callable `image -> str` | Called once per page with the PIL page image. Wrap API clients here. Note: in reference-only runs (`source=None`) it receives `None`. |
-| `HFTranscriber` instance | Called per page like any callable. |
+| list/tuple of `str` | One transcript per page (length must match, else `ValueError`). |
+| callable `image -> str` | Called per page with the PIL image (receives `None` in reference-only runs). |
+| `HFTranscriber` instance | Called per page. |
 
-Each witness transcript is tokenized like model output (markup stripped) and aligned with the model output. `Span.support` is the fraction of witnesses that wrote the same token (confirmed or normalized against the witness). When `text` and the witness are both per-page with equal lengths, alignment is per page; otherwise it uses the whole document.
+Each witness is tokenized like model output and aligned with it; `Span.support` = fraction of witnesses that wrote the same token. Per-page alignment when both `text` and the witness are per-page with equal lengths.
 
-Rules (in `openlens.consensus`):
-- Witnesses **never overturn an exact page match**. Confirmed tokens keep their label.
-- A `critical_mismatch` is never rescued. Numbers must match the page.
-- Rescue: a `rewritten`/`unsupported` token becomes `normalized` (reason `consensus_rescue`) only if the reader was unsure (`reason == "no_evidence"` or `reader_conf < 0.6`), **and** there are 2 or more witnesses, **and** `support >= 2/3`.
-- Dispute: a `normalized` token with 2 or more witnesses and `support < 1/3` gets `witnesses_disagree` appended to its reason. The label and score do not change.
-- With a single witness, `support` is filled in but labels never change.
+Rules (`openlens.consensus`):
+- Witnesses never overturn an exact page match, and never rescue a `critical_mismatch`.
+- Rescue: `rewritten`/`unsupported` becomes `normalized` (`consensus_rescue`) only if the reader was unsure (`no_evidence` or `reader_conf < 0.6`), there are 2+ witnesses, and `support >= 2/3`.
+- Dispute: a `normalized` token with 2+ witnesses and `support < 1/3` gets `witnesses_disagree` appended. Label and score unchanged.
+- One witness fills `support` but never changes labels.
 
-Witnesses can share the model's biases (autocorrection in particular), so agreement is weak evidence and disagreement is a strong signal. That asymmetry is why these rules are conservative.
-
-`Report.witnesses` names: `"transcript"` for a string, the model id for HF, the function `__name__` for callables, and the type name for lists (`"list"`).
+`Report.witnesses` names: `"transcript"` for a string, the model id for HF, the `__name__` of callables, `"list"` for lists.
 
 ---
 
-## 8. Recipes
+## 9. Recipes
 
-All examples assume `pip install "openlens[pdf,tesseract]"` and the tesseract binary, unless noted otherwise.
-
-### 8.1 CI gate on VLM OCR output
-
-CLI, one document:
-
-```bash
-openlens verify invoice.pdf --text vlm_output.md --min-score 0.95 --json report.json -q
-```
-
-Python, many documents:
+### 9.1 Agent verify loop for extraction
 
 ```python
-import sys
 import openlens
 
+doc = openlens.open("invoice.pdf")
+prompt_text = str(doc.read())                     # give the model the text with line ids
+extracted = {"invoice_number": "INV-2024-0042", "date": "2024-03-12", "total": "$3,570.00"}  # from your model
+
+r = doc.check_fields(extracted)
+if r.verdict == "fix":
+    for f in r.issues:
+        print(f.key, f.status, f.value, "->", f.page_value, f.line, f.note)
+    fixed = r.corrected()                         # mismatches replaced by page_value (flat keys)
+    # missing fields: re-ask the model, citing doc.read(); or zoom on the label to look closer
+    r = doc.check_fields(fixed)
+assert r.passed()
+```
+
+Do not overwrite a value with `page_value` blindly when the note says the value appears elsewhere: confirm whether the key really means that label (e.g. `total` vs `subtotal`), then re-check.
+
+### 9.2 Answer grounding with citations
+
+```python
+draft = "The total due is $3,750.00 and payment is due within 30 days."
+g = doc.ground(draft)
+if g.passed():
+    answer = g.cited()       # 'The total due is $3,750.00 [p1:l17] and payment is due within 30 days [p1:l20].'
+else:
+    retry_note = g.feedback()   # send back to the model; use c.nearest for each unsupported claim
+```
+
+`ground` only checks mechanical facts (numbers, dates, IDs, emails, URLs, quotes); names and plain-word statements are not verified. Use `check_quotes` or `find` for those.
+
+### 9.3 Claude (or any LLM) tool loop
+
+Pass `tools.anthropic()` (or `tools.openai()`) as tool definitions; run each tool call with `tools.call(name, input)`; send `zoom`'s `image_png_base64` back as an image block; mark results containing `"error"` as `is_error`. See `examples/claude_agent.py`. Or connect the MCP server (5.2) to an MCP-capable client.
+
+### 9.4 CI gate on VLM transcription output
+
+```bash
+openlens check invoice.pdf -t vlm_output.md --min-score 0.95 --json > result.json || echo "gate failed"
+```
+
+```python
+import sys, openlens
 failed = []
 for pdf, out in [("invoice.pdf", "vlm_output.md")]:
-    r = openlens.verify(pdf, open(out, encoding="utf-8").read())
-    if not r.passed(min_score=0.95):          # also fails on any critical rewritten/unsupported token
+    r = openlens.open(pdf).check(open(out, encoding="utf-8").read())
+    if r.verdict() != "pass":                 # critical change/invention/drop, or score < 0.95
         failed.append(pdf)
-        print(pdf, f"{r.score:.3f}", [(s.label.value, s.text, s.evidence) for s in r.issues[:5]])
+        print(pdf, r.verdict(), f"{r.score:.3f}", r.feedback())
 sys.exit(1 if failed else 0)
 ```
 
-Use `allow_critical=True` to gate on the score alone. `passed()` also fails when critical text (an amount, date, ID) was dropped. For other dropped content, check `r.coverage`.
+`allow_critical=True` (`--allow-critical`) gates on the score alone. Check `r.coverage` / `r.omitted` for dropped non-critical content. To repair instead of fail: `r.corrected_text()`.
 
-### 8.2 Choosing a reader
-
-- A born-digital PDF (it has a text layer) gives exact evidence with `reader="pdf"`. This is the fastest and most reliable option.
-- For scans, photos and image files, use `reader="tesseract"`. It re-reads disputed tokens, so prefer it over `auto` for images. Set `lang=` for non-English documents.
-- For a mixed PDF (some pages scanned), use `reader="auto"`. It decides per page.
-- For hard scans where Tesseract is weak, use `reader="doctr"`, which keeps boxes.
-- For handwriting or exotic layouts, use `reader="hf:<model>"`. It gives text only (no boxes or layout), and its errors look like VLM errors, so treat its verdicts with care.
-- For a known-good transcription, use `reference=` or `verify_text`. No reader is involved.
-
-### 8.3 Checking per-page text
+### 9.5 Per-page text
 
 ```python
-import openlens
-
-page_texts = ["Page one says hello world today.", "Page two has total 24 units here."]
-r = openlens.verify("doc.pdf", page_texts, reader="pdf")     # len(page_texts) must equal page count
-print(r.page_scores())                                        # {0: 1.0, 1: 0.857...}
-for s in r.issues:
-    print(s.page, s.label.value, s.text, "->", s.evidence)
-
-# a subset of pages: indices are 0-based and kept in spans
-r = openlens.verify("doc.pdf", ["Page two has total 42 units here."], reader="pdf", pages=[1])
-print(r.page_scores())                                        # {1: 1.0}
+two = openlens.open("doc.pdf")                # a 2-page PDF
+r = two.check(["p1 text", "p2 text"])         # one string per selected page; len must match
+r = openlens.verify("doc.pdf", ["p1 text", "p2 text"], reader="pdf")
+r.page_scores()                               # {0: 1.0, 1: 1.0}  (0-based keys)
+r = openlens.verify("doc.pdf", ["p2 text"], reader="pdf", pages=[1])   # verify(pages=) is 0-based
+r = two.check(["p2 text"], pages=[2])         # Doc.check(pages=) is 1-based
 ```
 
-### 8.4 Using an API model as a witness (callable)
+### 9.6 Trusted reference text
 
 ```python
-import base64
-import io
-import openlens
-
-def call_my_api(png_b64: str) -> str:
-    """Placeholder: send the image to your model's API and return its plain-text transcript."""
-    raise NotImplementedError
-
-def api_witness(image) -> str:          # image is a PIL page image
-    buf = io.BytesIO()
-    image.save(buf, format="PNG")
-    return call_my_api(base64.b64encode(buf.getvalue()).decode())
-
-vlm_text = open("vlm_output.md", encoding="utf-8").read()
-r = openlens.verify(
-    "scan.png", vlm_text, reader="tesseract",
-    witnesses=[api_witness, open("second_model.txt", encoding="utf-8").read()],   # 2+ witnesses enable rescue/dispute
-)
-print(r.witnesses, [(s.text, s.support) for s in r.output_spans][:5])
-```
-
-Ask the witness model for an exact, uncorrected transcription; otherwise it will share the main model's autocorrections.
-
-### 8.5 Trusted reference text
-
-```python
-import openlens
-
 r = openlens.verify_text("Recieved 12 boxes on 3 May", "Recieved 13 boxes on 3 May")
-print([(s.label.value, s.text, s.reason) for s in r.issues])   # [('rewritten', '12', 'critical_mismatch')]
-
-# per page, or with a document for overlays/HTML (reference words have no boxes):
-r = openlens.verify("doc.pdf", ["Page one says hello world today.", "Page two has total 42 units here."],
-                    reference=["Page one says hello world today.", "Page two has total 42 units here."])
-print(r.reader, r.score)   # reference 1.0
+[(s.label.value, s.text, s.reason) for s in r.issues]   # [('rewritten', '12', 'critical_mismatch')]
 ```
 
-### 8.6 Reading the JSON output programmatically
+### 9.7 Visual review
 
 ```python
-import json
-import openlens
-
-text = open("vlm_output.md", encoding="utf-8").read()
-openlens.verify("invoice.pdf", text).to_json("report.json")   # or: openlens verify ... --json report.json
-
-data = json.load(open("report.json", encoding="utf-8"))
-print(data["score"], data["counts"])
-for s in data["spans"]:
-    if s["label"] in ("rewritten", "unsupported"):
-        assert text[s["start"]:s["end"]] == s["text"]          # offsets index the original model text
-        print(s["page"], s["label"], repr(s["text"]), "page:", repr(s["evidence"]), s["reason"],
-              "CRITICAL" if s["critical"] else "")
-    elif s["label"] == "omitted":
-        print(s["page"], "omitted:", s["text"])
-```
-
-### 8.7 Marking issues inline in the model text
-
-```python
-import openlens
-from openlens import Label
-
-text = open("vlm_output.md", encoding="utf-8").read()
-r = openlens.verify("invoice.pdf", text)
-out, pos = [], 0
-for s in sorted(r.output_spans, key=lambda s: s.start):
-    if s.label in (Label.REWRITTEN, Label.UNSUPPORTED):
-        out += [text[pos:s.start], f"[[{s.text}|{s.label.value}]]"]
-        pos = s.end
-out.append(text[pos:])
-print("".join(out))
-```
-
-### 8.8 Visual review
-
-```python
-r = openlens.verify("scan.png", text, reader="tesseract")
-r.to_html("report.html")                          # single self-contained file
-r.overlay(page=0, issues_only=True).save("p0.png")
-r.save_overlays("overlays/")                      # page-001.png, ...
+m = doc.find("Total due")[0]
+doc.overlay(1, [m] + list(doc.check_fields({"total": "$3,750.00"}))).save("boxes.png")
+r = doc.check(open("vlm_output.md", encoding="utf-8").read())
+r.to_html("report.html")                       # self-contained side-by-side view
+r.overlay(page=0, issues_only=True).save("p1.png")   # Report.overlay takes the 0-based index
+doc.zoom(line="p1:l19").image.save("crop.png")
 ```
 
 ---
 
-## 9. Performance
+## 10. Performance and accuracy
 
-- The alignment itself is cheap (about 1 ms for a one-page invoice). Reading the page dominates the run time.
-- The PDF text layer takes milliseconds per page. The first PDF call also pays the PyMuPDF import.
-- Tesseract takes roughly 0.3 to 1 s per page at the default `dpi=200`. Lower `dpi` (e.g. 150) is faster but may hurt small print. For image inputs, `dpi` has no effect; the image is used as given.
-- Re-reads touch only `unsupported` tokens and are capped at 60 per page. Turn them off with `recheck=False`.
-- Per-page `text` lists are faster and more exact than one string for long documents. Large gaps are split before DP (40,000 cells max).
-- HF readers and witnesses run a full VLM per page: seconds to minutes without a GPU. Models load once per `HFTranscriber`, so reuse one instance across calls instead of passing the preset string each time.
-- `report.timings` / `timings_ms` show where the time went.
+Benchmarks (`bench/agent.py`, synthetic invoices/receipts/claim forms with planted agent mistakes; numbers from README "Benchmarks"):
+- Field checks, 60 documents / 1,620 cases, text layer: precision / recall 1.000 / 1.000 for error detection (normalized values accepted, wrong digits, transposed digits, off-by-one dates and wrong-row values all caught). Substring-match baseline: 0.715 / 0.740.
+- Scanned and degraded pages: 98.9% field accuracy with RapidOCR, 98.6% with Tesseract (precision 1.000, recall 0.992).
+- `check_answer`: precision and recall 1.000 on planted wrong numbers, dates and IDs (text layer).
+- Transcription check (`bench/run.py`): precision / recall 1.000 / 1.000, 0 false positives on 2,220 faithful words (text layer); recall 0.994 on degraded scans with Tesseract.
+- `to_agent()` is ~3x smaller than full JSON for field checks, ~18x for a full-page transcription check.
+
+Speed (README, one laptop core, warm document): `open` + `read` a text-layer page 3 ms; `check_fields` ~10 fields 2 ms; `check_answer` 2 ms; first OCR of a scanned page ~1.5 s RapidOCR / ~0.5 s Tesseract, then cached.
+
+Spot measurements on the development Mac (Python 3.11, approximate): `import openlens` ~40-50 ms; first `open` + `read` in a fresh process ~70-85 ms (includes the PyMuPDF import); warm `check_fields` (3 fields) ~1.1 ms; warm `ground` ~0.8 ms; `find` ~0.1 ms; RapidOCR on a 1653x2339 render ~1.9 s cold (engine build), ~0.9 s warm; transcription alignment for a 1-page invoice ~1.5 ms.
+
+- Text-layer PDFs are never rasterized for read/find/check; rendering happens only for OCR, zoom, overlays and detection.
+- Each page is read once per `Doc`; the `open` cache and the MCP server keep documents warm. Use `pages=` / `--pages` and `max_chars` on long documents.
+- Tesseract: roughly 0.3-1 s per page at `dpi=200`. Lower `dpi` is faster but may hurt small print. Image inputs ignore `dpi`.
+- Re-reads touch only `unsupported` tokens (max 60 per page); disable with `recheck=False`.
+- HF readers/witnesses run a full VLM per page: seconds to minutes without a GPU.
+- `Report.timings` / `timings_ms` show where the time went.
 
 ---
 
-## 10. Limitations
+## 11. Limitations
 
-- OCR errors become false flags. With OCR readers, a word the OCR misread can show up as `rewritten` or `unsupported` even though the model was right. Mitigations: the PDF text layer when available, `reader_conf`-scaled penalties, the OCR look-alike allowance, targeted re-reads (`tesseract` only), and witnesses. Check `reader_conf` and `reason` before trusting a flag on a scan.
-- Witnesses can share the model's biases (for example, both autocorrect the same typo), so they never overturn an exact page match and never rescue critical mismatches. One witness alone never changes labels.
-- Text-only HF readers (`hf:...`) and `reference` text give no boxes: no layout-aware table matching, no overlay boxes, and `bbox` is `None`.
-- Critical tokens are strict by design. `$3,750.00` vs `3750.00` is `normalized` (same alphanumerics), but a model that writes `12/03/2024` for a printed `12 March 2024` gets `unsupported` (`substituted`) plus an `omitted` span. A model that reformats dates or numbers will be flagged.
-- `score` ignores omissions. Use `coverage` or `report.omitted` to catch dropped content.
-- Only words are checked. Reading order, table structure and markdown formatting are not judged, and markup is stripped unless `markup=False`.
-- The `auto` reader requires pytesseract to be installed even for text-layer PDFs.
+- Evidence is only as good as the reader. On scans, an OCR misread can make a correct value look like a mismatch or an unsupported claim. Mitigations: the text layer when present, `zoom` (with `reread`) to look closer, conf-scaled penalties, OCR look-alike allowance, re-reads, witnesses. Check `source`, `reader_conf` and `reason` before trusting a flag on a scan.
+- Derived values (sums, averages, unit conversions, reformatted text other than number/date formats) are not on the page and are reported unsupported/missing. That is intended: the agent must say they are derived.
+- Equivalence covers numbers and dates only. `50%` vs `0.5`, `1.2k` vs `1,200`, `USD` vs `$` amounts in words, and time values are not equivalent. Ambiguous numeric dates match either reading (`03/04/2024`).
+- Label-aware field checks are heuristics: the label comes from the key name (`label_of`), must be found with >= 0.75 similarity and a box, and the value is read to its right on the same row or on the row below. Keys that do not resemble the printed label (`amt` for "Total due"), multi-column forms, and values far from labels fall back to plain search. Without boxes (HF readers, reference text) there is no label logic.
+- A value that appears anywhere on the page is `found` unless the label logic proves otherwise; `found` means "printed on the page", not "printed next to this label".
+- `find` compares windows of the query length +/- 10% (at least 1 word); very long queries spanning heavily reordered text may score low. Results are capped at `k`; overlapping windows are dropped.
+- OCR words that glue a label to its value or a month to its day (`Tax:$7,308.30`, `September17,2023`) are split before indexing (OCR only, conf < 1; text-layer words are kept as printed).
+- `ground` does not verify names, plain-word statements or relations between facts ("A is the total" vs "A is the subtotal"); only that each fact is printed somewhere.
+- Quotes are matched on alphanumerics; punctuation, case and spacing differences count as verbatim.
+- Text-only HF readers and `reference` text give no boxes: no layout matching, no overlay boxes, no zoom text, `bbox` null.
+- Transcription checks are word-level: reading order, table structure and markdown formatting are not judged. `score` ignores omissions; use `coverage`. Strict critical tokens mean a VLM that reformats a printed date (`12/03/2024` for `12 March 2024`) is flagged in `check` (unlike `check_fields`/`ground`, which accept equivalents).
+- `detect` quality is OWLv2 zero-shot quality; tune `threshold` and verify with `zoom`.

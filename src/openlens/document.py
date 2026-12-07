@@ -19,20 +19,19 @@ PDF_DPI = 200
 def load(source: Source, pages: Optional[Sequence[int]] = None, dpi: int = PDF_DPI) -> List[Page]:
     """Load a PDF, image file, PIL image, raw bytes or list of PIL images.
 
-    For PDFs each page is rendered at ``dpi`` and its embedded text layer (if any)
-    is kept, with word boxes scaled to the rendered image's pixel space.
+    For PDFs the embedded text layer (if any) is read right away, with word boxes
+    in the pixel space of the page rendered at ``dpi``. The page image itself is
+    rendered lazily, the first time something needs pixels (OCR, zoom, overlays).
+    ``pages`` is a list of 0-based page indices to keep.
     """
     from PIL import Image
+
     if isinstance(source, Image.Image):
         out = [_image_page(0, source, "image")]
     elif isinstance(source, (list, tuple)):
         out = [_image_page(i, im, "image") for i, im in enumerate(source)]
     else:
-        if isinstance(source, bytes):
-            data, name = source, "bytes"
-        else:
-            p = Path(source)
-            data, name = p.read_bytes(), str(p)
+        data, name = read_source(source)
         if data[:5] == b"%PDF-":
             out = _load_pdf(data, name, dpi, pages)
             pages = None  # already filtered
@@ -44,8 +43,19 @@ def load(source: Source, pages: Optional[Sequence[int]] = None, dpi: int = PDF_D
     return out
 
 
-def _image_page(index: int, im: Image.Image, source: str) -> Page:
-    im = im.convert("RGB")
+def read_source(source) -> tuple:
+    """``(bytes, name)`` for a path or raw bytes."""
+    if isinstance(source, (bytes, bytearray)):
+        return bytes(source), "bytes"
+    p = Path(source).expanduser()
+    if not p.exists():
+        raise FileNotFoundError(f"no such file: {p}")
+    return p.read_bytes(), str(p)
+
+
+def _image_page(index: int, im: "Image.Image", source: str) -> Page:
+    if im.mode != "RGB":
+        im = im.convert("RGB")
     return Page(index=index, image=im, width=im.width, height=im.height, source=source)
 
 
@@ -77,14 +87,29 @@ def _load_pdf(data: bytes, name: str, dpi: int, pages: Optional[Sequence[int]]) 
     out: List[Page] = []
     for idx in wanted:
         pg = doc.load_page(idx)
+        r = pg.rect
+        out.append(
+            Page(
+                index=idx,
+                width=round(r.width * scale),
+                height=round(r.height * scale),
+                source=name,
+                text_words=_pdf_words(pg, idx, scale),
+                render=_renderer(doc, idx, scale),
+            )
+        )
+    return out
+
+
+def _renderer(doc, idx: int, scale: float):
+    def render():
+        import pymupdf as fitz
         from PIL import Image
 
-        pix = pg.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-        im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-        page = Page(index=idx, image=im, width=im.width, height=im.height, source=name)
-        page.text_words = _pdf_words(pg, idx, scale)  # type: ignore[attr-defined]
-        out.append(page)
-    return out
+        pix = doc.load_page(idx).get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+    return render
 
 
 def _pdf_words(pg, idx: int, scale: float) -> List[Word]:
